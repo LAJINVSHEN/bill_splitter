@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from app.config import Settings
 from app.integrations.azure_ocr import OcrClient
 from app.integrations.llm import LlmClient
+from app.integrations.splitwise import SplitwiseClient
 from app.integrations.storage import Storage
 from app.integrations.supabase_admin import SupabaseAdmin
 
@@ -25,6 +26,7 @@ class Services:
     llm: LlmClient
     auth_admin: SupabaseAdmin
     runner: JobRunner
+    splitwise: SplitwiseClient | None = None  # None: not configured (the feature hides itself)
 
 
 def get_services(request: Request) -> Services:

@@ -47,6 +47,8 @@ FORCED = {
 FROM_PROD_FILE = ["DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_JWT_SECRET",
                   "AUTH_EMAIL_DOMAIN", "STORAGE_BUCKET"]
 APP_KEYS = ["OPENAI_API_KEY", "AZURE_DI_ENDPOINT", "AZURE_DI_KEY"]   # .env.production.local, else .env
+# Optional: without a client id + secret the Splitwise feature hides itself (the app works the same).
+SPLITWISE_KEYS = ["SPLITWISE_CLIENT_ID", "SPLITWISE_CLIENT_SECRET", "SPLITWISE_TOKEN_KEY", "SPLITWISE_REDIRECT_URI"]
 TUNING = ["APP_NAME", "LOG_LEVEL", "APP_TIMEZONE", "DEFAULT_CURRENCY", "DB_POOL_SIZE", "DB_MAX_OVERFLOW",
           "JWT_AUDIENCE", "JWT_LEEWAY_SECONDS", "JWKS_CACHE_SECONDS", "OCR_MAX_CONCURRENCY",
           "OCR_MAX_PDF_PAGES", "OCR_TIMEOUT_SECONDS", "LLM_PRIMARY_MODEL", "LLM_PRIMARY_REASONING_EFFORT",
@@ -98,7 +100,7 @@ def desired_env(env: Env, site: str, cron_secret: str, share_secret: str) -> tup
             values[k] = v
         else:
             missing.append(k)
-    for k in TUNING:
+    for k in TUNING + SPLITWISE_KEYS:
         v = env.get(k)
         if v:
             values[k] = v

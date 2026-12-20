@@ -8,7 +8,11 @@ import type {
   BillOut,
   BillStatus,
   BillSummaryOut,
+  FriendLinkPreview,
   FriendsOut,
+  SplitwisePick,
+  SplitwisePlan,
+  SplitwiseStatus,
   FxRateOut,
   GroupOut,
   JobOut,
@@ -52,6 +56,10 @@ export const qk = {
   mailbox: ['mailbox'] as const,
   groups: ['groups'] as const,
   accessRequests: ['admin', 'access-requests'] as const,
+  friendLink: ['me', 'friend-link'] as const,
+  friendLinkPreview: (token: string) => ['friend-link', token] as const,
+  splitwise: ['me', 'splitwise'] as const,
+  splitwisePlan: (billId: UUID) => ['bill', billId, 'splitwise'] as const,
 }
 
 const TERMINAL: JobStatus[] = ['succeeded', 'needs_review', 'failed', 'cancelled']
@@ -654,12 +662,52 @@ function useSocialRefresh() {
   }
 }
 
+/** Ask by exact email / user id (or someone on your bills). `person_id`: your placeholder for them,
+ * which one accept links (no second invite, no second entry). */
 export function useAskFriend() {
   const refresh = useSocialRefresh()
   return useMutation({
-    mutationFn: (body: { identifier: string } | { account_id: UUID }) =>
+    mutationFn: (body: ({ identifier: string } | { account_id: UUID }) & { person_id?: UUID; rename_on_accept?: boolean }) =>
       api<{ status: 'sent' | 'accepted' }>('/friends/requests', { method: 'POST', body }),
     onSuccess: refresh,
+  })
+}
+
+/** Accept a friend request; `personId` is your placeholder for them (it becomes them, with its bills). */
+export function useAcceptFriend() {
+  const refresh = useSocialRefresh()
+  return useMutation({
+    mutationFn: ({ id, personId }: { id: UUID; personId?: UUID | null }) =>
+      api<void>(`/friends/requests/${id}/accept`, { method: 'POST', body: personId ? { person_id: personId } : {} }),
+    onSuccess: refresh,
+  })
+}
+
+// ---- friend links ----------------------------------------------------------------------------------
+export const useFriendLink = (enabled = true) =>
+  useQuery({ queryKey: qk.friendLink, queryFn: () => api<{ token: string }>('/me/friend-link'), enabled, staleTime: Infinity })
+
+export function useResetFriendLink() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<{ token: string }>('/me/friend-link/reset', { method: 'POST' }),
+    onSuccess: (out) => qc.setQueryData(qk.friendLink, out),
+  })
+}
+
+export const useFriendLinkPreview = (token: string) =>
+  useQuery({ queryKey: qk.friendLinkPreview(token), queryFn: () => api<FriendLinkPreview>(`/friend-links/${token}`), retry: false })
+
+export function useAcceptFriendLink(token: string) {
+  const refresh = useSocialRefresh()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (personId: UUID | null) =>
+      api<void>(`/friend-links/${token}/accept`, { method: 'POST', body: personId ? { person_id: personId } : {} }),
+    onSuccess: () => {
+      refresh()
+      void qc.invalidateQueries({ queryKey: qk.friendLinkPreview(token) })
+    },
   })
 }
 
@@ -803,3 +851,67 @@ export function useAnswerAccess() {
     },
   })
 }
+
+// ---- Splitwise ------------------------------------------------------------------------------------
+/** Splitwise is optional and external: `enabled: false` (or any error) means the app shows nothing. */
+export const useSplitwise = (enabled = true) =>
+  useQuery({ queryKey: qk.splitwise, queryFn: () => api<SplitwiseStatus>('/me/splitwise'), enabled, staleTime: 60_000, retry: 1 })
+
+/** Off to Splitwise's own sign-in page; it comes back to /connect/splitwise, then to `next`. */
+export function useConnectSplitwise() {
+  return useMutation({
+    mutationFn: async (next: string) => {
+      const out = await api<{ url: string }>('/me/splitwise/authorize', { method: 'POST', body: { next } })
+      window.location.assign(out.url)
+      return out
+    },
+  })
+}
+
+export function useFinishSplitwise() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { code: string; state: string }) =>
+      api<{ status: SplitwiseStatus; next: string }>('/me/splitwise/connect', { method: 'POST', body }),
+    onSuccess: (out) => qc.setQueryData(qk.splitwise, out.status),
+  })
+}
+
+export function useDisconnectSplitwise() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<void>('/me/splitwise', { method: 'DELETE' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.splitwise })
+      qc.removeQueries({ queryKey: ['bill'], predicate: (q) => q.queryKey[2] === 'splitwise' })
+    },
+  })
+}
+
+export const useSplitwisePlan = (billId: UUID, enabled: boolean) =>
+  useQuery({ queryKey: qk.splitwisePlan(billId), queryFn: () => api<SplitwisePlan>(`/bills/${billId}/splitwise`), enabled, retry: false })
+
+function useSplitwiseBillMutation<V>(billId: UUID, fn: (vars: V) => Promise<BillOut>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (bill) => {
+      qc.setQueryData(qk.bill(billId), bill)
+      void qc.invalidateQueries({ queryKey: qk.billsAll })
+      void qc.invalidateQueries({ queryKey: qk.summary })
+      void qc.invalidateQueries({ queryKey: qk.splitwisePlan(billId) })
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'splitwise_reconnect') void qc.invalidateQueries({ queryKey: qk.splitwise })
+    },
+  })
+}
+
+export const useSendToSplitwise = (billId: UUID) =>
+  useSplitwiseBillMutation(billId, (body: { group_id: number; people: SplitwisePick[]; add_to_group?: boolean; as_new?: boolean }) =>
+    api<BillOut>(`/bills/${billId}/splitwise`, { method: 'POST', body }),
+  )
+
+/** Track the bill in even again; `remote` also deletes the copy in Splitwise. */
+export const useUnlinkSplitwise = (billId: UUID) =>
+  useSplitwiseBillMutation(billId, (remote: boolean) => api<BillOut>(`/bills/${billId}/splitwise?remote=${remote}`, { method: 'DELETE' }))

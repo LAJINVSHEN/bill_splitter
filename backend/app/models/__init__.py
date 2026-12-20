@@ -5,6 +5,7 @@ from app.models.bill import Bill, BillCharge, BillItem, BillParticipant, ItemSha
 from app.models.profile import AppSettings, FxRate, Person, Profile
 from app.models.scan import ExtractionJob, OcrCache, PaymentClaim, ReceiptFile, ShareLink, UsageEvent
 from app.models.social import AccessRequest, BillEdit, Friendship, Group, GroupMember, MailboxItem, PersonLink
+from app.models.splitwise import SplitwiseConnection, SplitwiseOAuthState, SplitwisePerson
 
 __all__ = [
     "AccessRequest",
@@ -29,5 +30,8 @@ __all__ = [
     "ReceiptFile",
     "PaymentClaim",
     "ShareLink",
+    "SplitwiseConnection",
+    "SplitwiseOAuthState",
+    "SplitwisePerson",
     "UsageEvent",
 ]

@@ -22,6 +22,11 @@ export function updateText(u: MailUpdate): string {
   const bill = u.bill_title ?? 'a bill'
   switch (u.kind) {
     case 'friend_accepted':
+      if (u.data?.via === 'link') {
+        return u.data.person_name
+          ? `${who} added you with your friend link, and is your “${u.data.person_name}” now`
+          : `${who} added you with your friend link`
+      }
       return `${who} accepted your friend request`
     case 'friend_declined':
       return `${who} said no to your friend request`

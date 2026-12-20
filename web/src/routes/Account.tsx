@@ -7,6 +7,8 @@ import { Icon } from '@/components/Icon'
 import { useFxRates, useMe, useUpdateMe, useUsage } from '@/data/queries'
 import { PasswordDialog, RateDialog, TextDialog, type RateDraft } from '@/features/account/AccountDialogs'
 import { rateRows } from '@/features/account/rates'
+import { FriendLinkCard } from '@/features/people/FriendLink'
+import { SplitwiseAccount } from '@/features/splitwise/SplitwiseAccount'
 import { LoadError } from '@/features/home/BillList'
 import { dayOf } from '@/features/home/format'
 import { scanPauseText } from '@/features/home/scanPause'
@@ -67,6 +69,7 @@ export default function AccountPage() {
 
   if (!user) return null
   const paused = scanPauseText(usage.data)
+  const legacy = !user.email || user.email.endsWith(`@${env.authEmailDomain}`)
   const hasNote = user.payment_note !== undefined
 
   async function setCurrency(code: string) {
@@ -188,9 +191,15 @@ export default function AccountPage() {
           </section>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-7 md:gap-9">
-          {/* How friends find you: the exact email or user id, unless you'd rather not be found. */}
-          <Section id="friends-title" title="Friends">
+        {/* Who you are comes first (phones: on top; desktop: the left column). */}
+        <div className="order-first flex min-w-0 flex-col gap-7 md:gap-9">
+          {/* How friends find you: the exact email or user id (unless you'd rather not be found), or your link. */}
+          <Section id="profile-title" title="Profile">
+            <Row label="Name">
+              <Button variant="quiet" className="min-w-0 max-w-[60%] justify-end" onClick={() => setOpen('name')}>
+                <span className="truncate">{user.display_name}</span>
+              </Button>
+            </Row>
             <Row label="Your user id">
               <span className="num truncate text-base font-semibold">@{user.username}</span>
             </Row>
@@ -217,17 +226,22 @@ export default function AccountPage() {
             </Row>
           </Section>
 
-          <Section id="signin-title" title="Profile and sign-in">
-            <Row label="Name">
-              <Button variant="quiet" className="min-w-0 max-w-[60%] justify-end" onClick={() => setOpen('name')}>
-                <span className="truncate">{user.display_name}</span>
-              </Button>
-            </Row>
-            <Row label="Password">
-              <Button variant="quiet" onClick={() => setOpen('password')}>
-                Change
-              </Button>
-            </Row>
+          <section aria-labelledby="flink-title" className="flex flex-col gap-3">
+            <h2 id="flink-title" className="display-sm text-lg">Your friend link</h2>
+            <FriendLinkCard resettable />
+          </section>
+
+          <SplitwiseAccount />
+
+          <Section id="signin-title" title="Sign-in">
+            {/* Google accounts have no password here; only the older username accounts do. */}
+            {legacy && (
+              <Row label="Password">
+                <Button variant="quiet" onClick={() => setOpen('password')}>
+                  Change
+                </Button>
+              </Row>
+            )}
             {user.role === 'admin' && (
               <li className="flex min-h-[52px] items-center justify-between gap-3 border-b border-rule md:hidden">
                 <span className="text-base font-medium">Accounts and limits</span>
@@ -246,6 +260,9 @@ export default function AccountPage() {
       </div>
 
       {me.isError && <LoadError what="your account" onRetry={() => void me.refetch()} retrying={me.isFetching} />}
+      <p className="text-[15px] text-ink-2">
+        <Link to="/privacy" className="font-semibold text-cobalt hover:text-cobalt-ink">Privacy</Link>: what even keeps, and what it shares with Splitwise if you connect it.
+      </p>
 
       {open === 'name' && (
         <TextDialog

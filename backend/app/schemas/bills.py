@@ -314,6 +314,15 @@ class FileOut(OutputModel):
     available: bool
 
 
+class SplitwiseState(OutputModel):
+    """The bill is in Splitwise: Splitwise owns its balance from then on."""
+
+    expense_id: int
+    group_id: int | None  # None = between friends (no group)
+    sent_at: datetime
+    stale: bool  # edited since it was sent: "Update Splitwise"
+
+
 class BillSummaryOut(OutputModel):
     id: UUID
     title: str | None
@@ -333,6 +342,7 @@ class BillSummaryOut(OutputModel):
     role: Literal["owner", "member"] = "owner"
     owner_name: str | None = None  # set when someone else's bill is shared with you
     shared: bool = False  # another account is on it
+    in_splitwise: bool = False  # Splitwise owns its balance (unsettled_count is then 0)
     created_at: datetime
     updated_at: datetime
 
@@ -388,3 +398,4 @@ class BillOut(OutputModel):
     shared: bool = False  # another account can see and edit this bill
     my_person_id: UUID | None = None  # the viewer's own row on the bill
     updated_by_name: str | None = None  # who saved last, when it wasn't the viewer
+    splitwise: SplitwiseState | None = None

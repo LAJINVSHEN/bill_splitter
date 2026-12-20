@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { EqualsMark } from '@/components/Brand'
 import { Button, ButtonLink } from '@/components/Button'
 import { Avatar, EvenBadge, Money, Notice, PageTitle, SectionTitle } from '@/components/Display'
@@ -8,7 +8,7 @@ import { SelectField } from '@/components/Field'
 import { FullName } from '@/components/FullName'
 import { Icon } from '@/components/Icon'
 import { PaidToggle } from '@/components/PaidToggle'
-import { useClaimMine, useConfirmAll, useConfirmClaim, useDeleteBill, useMe, usePatchBill, useRejectClaim, useSettle, useUnsettle } from '@/data/queries'
+import { useClaimMine, useConfirmAll, useConfirmClaim, useDeleteBill, useMe, usePatchBill, useRejectClaim, useSettle, useSplitwise, useUnlinkSplitwise, useUnsettle } from '@/data/queries'
 import { Together } from '@/features/live/Together'
 import type { BillOut, ClaimOut, SplitPersonOut } from '@/lib/types'
 import { ConvertDialog } from '@/features/bill/ConvertDialog'
@@ -22,6 +22,8 @@ import { longDate, peopleCount } from '@/features/home/format'
 import { BillBalance } from '@/features/settle/YourBalance'
 import { formatAmount } from '@/lib/money'
 import { ShareDialog } from '@/features/share/ShareDialog'
+import { InSplitwise } from '@/features/splitwise/InSplitwise'
+import { SplitwiseSheet } from '@/features/splitwise/SplitwiseSheet'
 
 export default function SummaryPage() {
   return <BillGate>{(bill) => (bill.status !== 'complete' ? <Navigate to={stepPath(bill)} replace /> : <Summary bill={bill} />)}</BillGate>
@@ -39,10 +41,18 @@ function Summary({ bill }: { bill: BillOut }) {
   const confirmAll = useConfirmAll(bill.id)
   const claimMine = useClaimMine(bill.id)
   const del = useDeleteBill()
+  const splitwise = useSplitwise()
+  const unlink = useUnlinkSplitwise(bill.id)
+  const [params, setParams] = useSearchParams()
+  // back from connecting Splitwise (?splitwise=1): carry on where they were
+  const [swOpen, setSwOpen] = useState(() => params.get('splitwise') === '1')
+  const [alsoSplitwise, setAlsoSplitwise] = useState(true)
+  const inSplitwise = Boolean(bill.splitwise)
   const owner = bill.role !== 'member'
   const ownerFirst = (bill.owner_name ?? '').split(' ')[0] || 'The owner'
   // the owner records payments; on someone else's bill, so does whoever the money goes to
-  const canSettle = owner || paidByMe(bill)
+  // Splitwise owns a sent bill's balance: no Paid here until it's tracked in even again
+  const canSettle = (owner || paidByMe(bill)) && !inSplitwise
   const title = billTitle(bill)
   const [sheet, setSheet] = useState<string | null>(null)
   const [convertOpen, setConvertOpen] = useState(false)
@@ -75,13 +85,26 @@ function Summary({ bill }: { bill: BillOut }) {
     owner ? null : `${ownerFirst}’s bill`,
   ].filter(Boolean).join(' · ')
 
-  const remove = () =>
+  const closeSplitwise = () => {
+    setSwOpen(false)
+    if (params.has('splitwise')) setParams({}, { replace: true })
+  }
+
+  const remove = async () => {
+    if (inSplitwise && alsoSplitwise) {
+      try {
+        await unlink.mutateAsync(true)
+      } catch {
+        return // shown in the dialog, with "Delete in even only"
+      }
+    }
     del.mutate(bill.id, {
       onSuccess: () => {
         toast('Bill deleted')
         navigate('/', { replace: true })
       },
     })
+  }
 
   const conversion = (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 border-b border-t border-rule py-1">
@@ -143,13 +166,21 @@ function Summary({ bill }: { bill: BillOut }) {
   const actions = !owner ? memberActions : (
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-1">
-        <Button size="lg" icon={<Icon name="share" size={18} />} onClick={() => setShareOpen(true)}>
-          Share
-        </Button>
+        {/* In Splitwise, Splitwise tells people what they owe; a share link would ask for "I've paid" here. */}
+        {!inSplitwise && (
+          <Button size="lg" icon={<Icon name="share" size={18} />} onClick={() => setShareOpen(true)}>
+            Share
+          </Button>
+        )}
         <ButtonLink to={editSplit} variant="secondary" size="lg">
           Edit split
         </ButtonLink>
       </div>
+      {splitwise.data?.enabled && !inSplitwise && (
+        <Button variant="secondary" size="lg" icon={<Icon name="divide" size={18} />} onClick={() => setSwOpen(true)}>
+          Add to Splitwise
+        </Button>
+      )}
       <SelectField
         label="Who paid?"
         value={split.payer_person_id ?? ''}
@@ -194,7 +225,7 @@ function Summary({ bill }: { bill: BillOut }) {
           {title}
         </PageTitle>
         <Together billId={bill.id} className="-mt-2" />
-        <BillBalance bill={bill} />
+        {inSplitwise ? <InSplitwise bill={bill} onUpdate={() => setSwOpen(true)} /> : <BillBalance bill={bill} />}
         {showConversion && conversion}
 
         {owner && claims.length > 1 && (
@@ -233,6 +264,7 @@ function Summary({ bill }: { bill: BillOut }) {
               busy={pending(p.person_id)}
               claim={claimOf(p.person_id)}
               canSettle={canSettle}
+              locked={inSplitwise}
               ownerName={ownerFirst}
               onClaim={(paid) => claimMine.mutate(paid, { onError: fail })}
               claiming={claimMine.isPending}
@@ -295,6 +327,7 @@ function Summary({ bill }: { bill: BillOut }) {
       <PersonSheet bill={bill} person={sheetPerson} onClose={() => setSheet(null)} />
       <ConvertDialog bill={bill} home={home} open={convertOpen} onClose={() => setConvertOpen(false)} />
       <ShareDialog bill={bill} open={shareOpen} onClose={() => setShareOpen(false)} />
+      {owner && <SplitwiseSheet bill={bill} open={swOpen} onClose={closeSplitwise} />}
       <Dialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
@@ -304,7 +337,7 @@ function Summary({ bill }: { bill: BillOut }) {
             <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
               Keep it
             </Button>
-            <Button variant="danger" className="px-3" loading={del.isPending} onClick={remove}>
+            <Button variant="danger" className="px-3" loading={del.isPending || unlink.isPending} onClick={() => void remove()}>
               Delete bill
             </Button>
           </>
@@ -313,6 +346,17 @@ function Summary({ bill }: { bill: BillOut }) {
         <div className="flex flex-col gap-4 text-[16px]">
           <p className="break-words font-semibold">{title}</p>
           <DeleteBillNote />
+          {inSplitwise && (
+            <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-[15px]">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-cobalt" checked={alsoSplitwise} onChange={(e) => { unlink.reset(); setAlsoSplitwise(e.target.checked) }} />
+              <span>Also delete it in Splitwise</span>
+            </label>
+          )}
+          {unlink.error && (
+            <Notice tone="warn" action={<Button variant="quiet" className="-my-2.5" onClick={() => { setAlsoSplitwise(false); unlink.reset() }}>Delete in even only</Button>}>
+              {unlink.error.message}
+            </Notice>
+          )}
         </div>
         {del.error && (
           <div className="mt-3">
@@ -331,6 +375,7 @@ function PersonRow({
   busy,
   claim,
   canSettle,
+  locked,
   ownerName,
   onClaim,
   claiming,
@@ -346,6 +391,8 @@ function PersonRow({
   busy: boolean
   claim?: ClaimOut
   canSettle: boolean
+  /** in Splitwise: amounts only, no Paid / I've paid */
+  locked: boolean
   ownerName: string
   onClaim: (paid: boolean) => void
   claiming: boolean
@@ -394,7 +441,9 @@ function PersonRow({
         ) : null}
       </span>
       <span className="flex items-center justify-end gap-4 text-[14px]">
-        {!canSettle ? (
+        {locked ? (
+          p.is_payer && p.is_self ? <span className="font-semibold text-ink-2">your share</span> : null
+        ) : !canSettle ? (
           // On someone else's bill you say you've paid (they confirm); others' rows are read-only.
           even ? (
             <EvenBadge />

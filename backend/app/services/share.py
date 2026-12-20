@@ -255,7 +255,8 @@ async def _view(db: AsyncSession, settings: Settings, link: ShareLink, bill: Bil
                           scope="person" if link.person_id else "bill", person=scoped, people=people,
                           host_name=host.display_name if host else "",
                           payer_is_host=bool(payer_row and payer_row.is_self),
-                          claims_open=bill.status == "complete" and split.outstanding_total_cents > 0,
+                          claims_open=bill.status == "complete" and split.outstanding_total_cents > 0
+                          and bill.splitwise_expense_id is None,
                           itemised=bill.source != "quick",
                           bill_id=bill.id if viewer is not None and (
                               viewer.id == bill.owner_id or viewer.id in accounts.values()) else None)
@@ -286,6 +287,8 @@ async def public_claim(db: AsyncSession, settings: Settings, token: str, data: P
     the full amount still owed; repeating it (same tap retried, or a second tap) changes nothing.
     Someone with an account must be signed in as themselves (a link can be forwarded)."""
     link, bill, split = await _resolve(db, token)
+    if bill.splitwise_expense_id is not None:
+        raise Conflict("in_splitwise", "This bill is settled in Splitwise now.")
     if link.person_id is not None:
         person_id = link.person_id
     else:

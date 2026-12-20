@@ -217,6 +217,7 @@ describe('owner deletion controls', () => {
 
   it('requires typed confirmation for bulk permanent people deletion', async () => {
     render(createElement(PeoplePage), { wrapper: queryWrapper('/people') })
+    fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
     fireEvent.click(screen.getByRole('button', { name: 'Clear saved people' }))
     const confirm = screen.getByRole('button', { name: 'Delete all people' })
     expect(confirm).toBeDisabled()

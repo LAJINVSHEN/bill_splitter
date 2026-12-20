@@ -1,13 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/Button'
 import { Avatar, Notice, PageTitle } from '@/components/Display'
 import { TextField } from '@/components/Field'
 import { Dialog, useToast } from '@/components/Feedback'
 import { Icon } from '@/components/Icon'
-import { useClearPeople, useCreatePerson, useDeletePerson, useFriendAction, useFriends, useMailbox, useMe, usePeople, useUpdatePerson } from '@/data/queries'
+import { useClearPeople, useDeletePerson, useFriendAction, useFriends, useMailbox, useMe, usePeople, useUpdatePerson } from '@/data/queries'
 import { LoadError, SectionLoader } from '@/features/home/BillList'
-import { cleanName, HUES, nameError, nearestHue } from '@/features/home/people'
 import { first } from '@/features/mailbox/text'
 import { AddFriendDialog } from '@/features/people/AddFriendDialog'
 import { GroupsSection } from '@/features/people/Groups'
@@ -15,60 +14,6 @@ import { PersonDialog } from '@/features/people/PersonDialog'
 import { MissingRates, SettleBreakdown, SettleCell, SettleControls, useSettle } from '@/features/settle/SettleBalance'
 import { ApiError } from '@/lib/api'
 import type { PersonOut } from '@/lib/types'
-
-/** The hue fewest people already have, so new people look different from the last few. */
-function freshHue(people: PersonOut[]): number {
-  const used = new Map<number, number>(HUES.map((h) => [h.hue, 0]))
-  for (const p of people) {
-    const h = nearestHue(p.color_seed)
-    used.set(h, (used.get(h) ?? 0) + 1)
-  }
-  return [...used.entries()].sort((a, b) => a[1] - b[1])[0]?.[0] ?? 200
-}
-
-function AddPerson({ people }: { people: PersonOut[] }) {
-  const create = useCreatePerson()
-  const toast = useToast()
-  const [name, setName] = useState('')
-  const [error, setError] = useState<string | null>(null)
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    const clean = cleanName(name)
-    const problem = nameError(clean)
-    if (problem) return setError(problem)
-    try {
-      await create.mutateAsync({ name: clean, color_seed: freshHue(people) })
-      setName('')
-      toast(`${clean} added`)
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Couldn’t add them. Try again.')
-    }
-  }
-
-  return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex items-start gap-2.5 md:max-w-[520px]">
-      <div className="min-w-0 flex-1">
-        <TextField
-          label="Add a person"
-          hideLabel
-          placeholder="Name"
-          value={name}
-          maxLength={60}
-          autoComplete="off"
-          onChange={(e) => {
-            setName(e.target.value)
-            setError(null)
-          }}
-          error={error}
-        />
-      </div>
-      <Button type="submit" variant="secondary" loading={create.isPending}>
-        Add
-      </Button>
-    </form>
-  )
-}
 
 /** Who a person is to you, in a few words after their name. */
 function Tag({ p }: { p: PersonOut }) {
@@ -208,7 +153,8 @@ export default function PeoplePage() {
   const settle = useSettle(me.data?.default_currency ?? 'SGD')
   const [deleting, setDeleting] = useState<PersonOut | 'all' | null>(null)
   const [adding, setAdding] = useState(false)
-  const [managing, setManaging] = useState<PersonOut | null>(null)
+  const [managing, setManaging] = useState<PersonOut | 'list' | null>(null)
+  const person = managing === 'list' ? null : managing
   const list = people.data ?? []
   // archived people drop off the list, but anything they still owe or are owed stays visible
   const listed = new Set(list.map((p) => p.id))
@@ -222,8 +168,8 @@ export default function PeoplePage() {
           actions={
             <>
               <SettleControls settle={settle} />
-              <Button variant="secondary" icon={<Icon name="plus" size={18} />} onClick={() => setAdding(true)}>
-                Add friend
+              <Button icon={<Icon name="plus" size={18} />} onClick={() => setAdding(true)}>
+                Add someone
               </Button>
             </>
           }
@@ -238,7 +184,6 @@ export default function PeoplePage() {
           <LoadError what="people" onRetry={() => void people.refetch()} retrying={people.isFetching} />
         ) : (
           <>
-            <AddPerson people={list} />
             <ul aria-label="Saved people" className="border-t-[1.5px] border-ink">
               <li aria-hidden="true" className="hidden grid-cols-[32px_minmax(160px,22rem)_minmax(0,1fr)_44px] items-center gap-3 border-b border-rule py-2.5 text-[14px] font-semibold text-ink-2 md:grid">
                 <span />
@@ -295,10 +240,17 @@ export default function PeoplePage() {
             </ul>
           </>
         )}
+        {/* Rare and destructive: one step further away than the list itself. */}
         <div className="border-t border-rule pt-3">
-          <Button variant="quiet" className="text-danger" icon={<Icon name="trash" size={20} />} onClick={() => setDeleting('all')}>
-            Clear saved people
-          </Button>
+          {managing === 'list' ? (
+            <Button variant="quiet" className="text-danger" icon={<Icon name="trash" size={20} />} onClick={() => setDeleting('all')}>
+              Clear saved people
+            </Button>
+          ) : (
+            <Button variant="quiet" aria-expanded={false} onClick={() => setManaging('list')}>
+              Manage
+            </Button>
+          )}
         </div>
       </div>
       {/* Desktop: groups in the rail beside the ledger; phones: after it. */}
@@ -309,10 +261,10 @@ export default function PeoplePage() {
       <SettleBreakdown settle={settle} />
       <AddFriendDialog open={adding} onClose={() => setAdding(false)} />
       <PersonDialog
-        person={managing}
+        person={person}
         onClose={() => setManaging(null)}
         onRemove={(p) => setDeleting(p)}
-        onBalance={managing && settle.people.get(managing.id) ? () => { const e = settle.people.get(managing.id); setManaging(null); settle.openDetail(e?.person ?? null) } : undefined}
+        onBalance={person && settle.people.get(person.id) ? () => { const e = settle.people.get(person.id); setManaging(null); settle.openDetail(e?.person ?? null) } : undefined}
       />
       {deleting && <DeletePeople key={deleting === 'all' ? 'all' : deleting.id} target={deleting} onClose={() => setDeleting(null)} />}
     </div>

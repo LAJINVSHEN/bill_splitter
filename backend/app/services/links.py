@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import BadRequest, Conflict, NotFound
 from app.middleware.auth import CurrentUser
-from app.models import Person, PersonLink, Profile
+from app.models import Friendship, Person, PersonLink, Profile
 from app.repositories import people as people_repo
 from app.services import friends as friends_svc
 from app.services import mailbox
@@ -49,7 +49,11 @@ async def cancel(db: AsyncSession, user: CurrentUser, person_id: UUID) -> None:
                                                    PersonLink.status == "pending").with_for_update())
     if row is not None:
         row.status, row.decided_at = "cancelled", _now()
-        await db.commit()
+    # a friend request carrying this placeholder is taken back with it
+    await db.execute(Friendship.__table__.update().where(
+        Friendship.requester_id == user.id, Friendship.person_id == person_id, Friendship.status == "pending")
+        .values(status="cancelled", responded_at=_now()))
+    await db.commit()
 
 
 async def _pending(db: AsyncSession, user: CurrentUser, link_id: UUID) -> PersonLink:
@@ -69,20 +73,9 @@ async def accept(db: AsyncSession, user: CurrentUser, link_id: UUID) -> None:
         row.status, row.decided_at = "cancelled", _now()
         await db.commit()
         raise Conflict("request_closed", "This invite no longer applies.")
-    # The owner may already have an entry for this friend (made when you became friends). One of
-    # them has to step aside: an unused one is removed, one with history is archived (its bills
-    # still count as yours, because it is linked to you too).
-    twin = await db.scalar(select(Person).where(Person.owner_id == person.owner_id,
-                                                Person.linked_profile_id == user.id, Person.archived_at.is_(None))
-                           .with_for_update())
-    if twin is not None:
-        if await people_repo.reference_count(db, [twin.id]) == 0:
-            await db.delete(twin)
-        else:
-            twin.archived_at = _now()
-        await db.flush()
-    person.linked_profile_id = user.id
-    person.archived_at = None
+    account = await db.get(Profile, user.id)
+    assert account is not None
+    await friends_svc.link_placeholder(db, person, account)
     row.status, row.decided_at = "accepted", _now()
     await mailbox.notify(db, row.inviter_id, "link_accepted", actor_id=user.id, data={"person_name": person.name})
     await db.commit()
@@ -97,8 +90,14 @@ async def decline(db: AsyncSession, user: CurrentUser, link_id: UUID) -> None:
 
 
 async def pending_for(db: AsyncSession, owner_id: UUID) -> dict[UUID, str]:
-    """person id → the friend it's waiting on (for the People list)."""
+    """person id → who it's waiting on (for the People list): the friend you invited, or what you
+    typed in a friend request that carries the placeholder (whether it matched is never shown)."""
     rows = await db.execute(select(PersonLink.person_id, Profile.display_name)
                             .join(Profile, Profile.id == PersonLink.invitee_id)
                             .where(PersonLink.inviter_id == owner_id, PersonLink.status == "pending"))
-    return dict(rows.all())
+    out = dict(rows.all())
+    asked = await db.execute(select(Friendship.person_id, Friendship.identifier).where(
+        Friendship.requester_id == owner_id, Friendship.status == "pending", Friendship.person_id.is_not(None)))
+    for person_id, identifier in asked.all():
+        out.setdefault(person_id, identifier)
+    return out

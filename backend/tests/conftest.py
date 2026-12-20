@@ -57,6 +57,7 @@ from app.config import Settings, get_settings  # noqa: E402
 from app.integrations.azure_ocr import FakeOcrClient  # noqa: E402
 from app.integrations.llm import FakeLlmClient  # noqa: E402
 from app.integrations.storage import LocalStorage  # noqa: E402
+from app.integrations.splitwise import FakeSplitwise  # noqa: E402
 from app.integrations.supabase_admin import FakeSupabaseAdmin  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import Person, Profile  # noqa: E402
@@ -175,6 +176,10 @@ class Ctx:
     def auth_admin(self) -> FakeSupabaseAdmin:
         return self.services.auth_admin  # type: ignore[return-value]
 
+    @property
+    def splitwise(self) -> FakeSplitwise:
+        return self.services.splitwise  # type: ignore[return-value]
+
     async def user(self, username: str = "alice", *, role: str = "member", must_change: bool = False,
                    quota: int = 30, disabled: bool = False, currency: str = "SGD") -> AppUser:
         uid = uuid.uuid4()
@@ -209,6 +214,7 @@ def fake_services_factory(settings: Settings, runner: JobRunner) -> Services:
         llm=FakeLlmClient(default=GOOD_EXTRACTION),
         auth_admin=FakeSupabaseAdmin(),
         runner=runner,
+        splitwise=FakeSplitwise(),
     )
     runner.services = services
     return services

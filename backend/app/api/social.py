@@ -14,6 +14,10 @@ from app.ratelimit import friend_request_limit, limiter
 from app.schemas.social import (
     AccessRequestIn,
     AccessRequestOut,
+    FriendAcceptIn,
+    FriendLinkAcceptIn,
+    FriendLinkOut,
+    FriendLinkPreview,
     FriendRequestIn,
     FriendRequestSent,
     FriendsOut,
@@ -57,8 +61,31 @@ async def send_request(request: Request, data: FriendRequestIn, user: CurrentUse
 
 
 @router.post("/friends/requests/{request_id}/accept", status_code=204)
-async def accept_request(request_id: UUID, user: CurrentUserDep, db: DB) -> Response:
-    await friends_svc.accept(db, user, request_id)
+async def accept_request(request_id: UUID, user: CurrentUserDep, db: DB, data: FriendAcceptIn | None = None) -> Response:
+    """Optional ``person_id``: your placeholder for them, which becomes them (with its bills)."""
+    await friends_svc.accept(db, user, request_id, data.person_id if data else None)
+    return _done()
+
+
+# ---------------------------------------------------------------------------- personal friend links
+@router.get("/me/friend-link", response_model=FriendLinkOut)
+async def my_friend_link(user: CurrentUserDep, db: DB) -> FriendLinkOut:
+    return await friends_svc.friend_link(db, user)
+
+
+@router.post("/me/friend-link/reset", response_model=FriendLinkOut)
+async def reset_friend_link(user: CurrentUserDep, db: DB) -> FriendLinkOut:
+    return await friends_svc.friend_link(db, user, reset=True)
+
+
+@router.get("/friend-links/{token}", response_model=FriendLinkPreview)
+async def preview_friend_link(token: str, user: CurrentUserDep, db: DB) -> FriendLinkPreview:
+    return await friends_svc.preview_link(db, user, token)
+
+
+@router.post("/friend-links/{token}/accept", status_code=204)
+async def accept_friend_link(token: str, user: CurrentUserDep, db: DB, data: FriendLinkAcceptIn | None = None) -> Response:
+    await friends_svc.accept_link(db, user, token, data.person_id if data else None)
     return _done()
 
 
