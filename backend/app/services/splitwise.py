@@ -11,6 +11,7 @@ Once a bill is in Splitwise, Splitwise owns its balance: even's settle-up leaves
 
 from __future__ import annotations
 
+import logging
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
@@ -56,6 +57,8 @@ from app.schemas.splitwise import (
 from app.services import bills as bills_svc
 from app.services.friends import same_person
 from app.services.split_view import split_out
+
+logger = logging.getLogger(__name__)
 
 STATE_TTL = timedelta(minutes=10)
 DIRECTORY_TTL = 300.0  # seconds: friends and groups change rarely; a send always checks live
@@ -172,12 +175,15 @@ async def connect(db: AsyncSession, settings: Settings, client: SplitwiseClient 
     next_path = row.next
     await db.delete(row)
     await db.commit()  # single use, even if what follows fails
+    step = "code exchange"
     try:
         token = await sw.exchange_code(code, settings.splitwise_callback)
+        step = "get_current_user"
         me = await sw.current_user(token.access_token)
     except SplitwiseUnavailable:
         raise SplitwiseDown() from None
-    except (SplitwiseAuthError, SplitwiseRejected):
+    except (SplitwiseAuthError, SplitwiseRejected) as exc:
+        logger.warning("splitwise connect refused at %s (redirect_uri=%s): %s", step, settings.splitwise_callback, exc)
         raise BadRequest("splitwise_denied", "Splitwise didn't let even in. Try connecting again.") from None
     conn = await db.get(SplitwiseConnection, user.id, with_for_update=True)
     if conn is None:
