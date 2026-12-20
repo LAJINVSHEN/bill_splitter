@@ -39,6 +39,7 @@ from app.schemas.bills import (
     QuickSplitIn,
     ReceiptIn,
     ShareOut,
+    SplitwiseState,
 )
 from app.schemas.common import Page
 from app.schemas.social import LiveOut, Viewer
@@ -85,6 +86,10 @@ async def bill_out(db: AsyncSession, bill: Bill, viewer_id: UUID) -> BillOut:
         version=bill.version, role="owner" if owned else "member", owner_name=names.get(bill.owner_id, ""),
         shared=bool(linked - {viewer_id}) or not owned, my_person_id=mine,
         updated_by_name=names.get(bill.updated_by) if bill.updated_by and bill.updated_by != viewer_id else None,
+        splitwise=SplitwiseState(expense_id=bill.splitwise_expense_id, group_id=bill.splitwise_group_id or None,
+                                 sent_at=bill.splitwise_sent_at or bill.updated_at,
+                                 stale=bill.version > (bill.splitwise_version or 0))
+        if bill.splitwise_expense_id is not None else None,
         items=[ItemOut(id=i.id, position=i.position, name=i.name, details=i.details, quantity=i.quantity,
                        unit_price_cents=i.unit_price_cents, total_price_cents=i.total_price_cents,
                        split_mode=i.split_mode,
@@ -175,7 +180,8 @@ async def list_bills(db: AsyncSession, user: CurrentUser, statuses: list[str] | 
                                              .where(Profile.id.in_(missing)))).all())
         for bill in rows:
             split = split_out(bill, viewer_id=user.id)
-            unsettled_count = sum(person.outstanding_cents > 0 for person in split.people)
+            in_splitwise = bill.splitwise_expense_id is not None
+            unsettled_count = 0 if in_splitwise else sum(person.outstanding_cents > 0 for person in split.people)
             if settled is not None and (unsettled_count == 0) != settled:
                 continue
             validation = validate_bill(bill)
@@ -191,7 +197,7 @@ async def list_bills(db: AsyncSession, user: CurrentUser, statuses: list[str] | 
                 validation_issue_count=len(validation.errors) if validation else 0,
                 role="owner" if owned else "member", owner_name=None if owned else owners.get(bill.owner_id),
                 shared=not owned or any(p.person.linked_profile_id for p in bill.participants),
-                created_at=bill.created_at, updated_at=bill.updated_at,
+                in_splitwise=in_splitwise, created_at=bill.created_at, updated_at=bill.updated_at,
             ))
             if len(items) > limit:
                 break
@@ -589,10 +595,17 @@ def can_settle(bill: Bill, user: CurrentUser) -> bool:
     return any(p.person_id == payer and p.person.account_id == user.id for p in bill.participants)
 
 
+def not_in_splitwise(bill: Bill) -> None:
+    """A bill sent to Splitwise is settled there: even doesn't keep a second ledger for it."""
+    if bill.splitwise_expense_id is not None:
+        raise Conflict("in_splitwise", "This bill is in Splitwise. Settle up there, or track it in even again.")
+
+
 async def _settler(db: AsyncSession, user: CurrentUser, bill_id: UUID) -> Bill:
     bill = await load_bill(db, user, bill_id, for_update=True)
     if not can_settle(bill, user):
         raise collab.OwnerOnly(await collab.owner_name(db, bill))
+    not_in_splitwise(bill)
     return bill
 
 

@@ -11,6 +11,7 @@ import { billName, participantNames, shortDate } from './format'
 /** "2 owe" in cobalt, "Even" with the =, or what an unfinished bill is waiting on. */
 export function BillStatusLabel({ bill, owing }: { bill: BillSummaryOut; owing: number }) {
   if (bill.status === 'complete') {
+    if (bill.in_splitwise) return <span className="text-[15px] font-semibold text-ink-2">In Splitwise</span>
     return owing > 0 ? <span className="text-[15px] font-bold text-cobalt">{owing} owe</span> : <EvenBadge />
   }
   const s = progressState(bill)

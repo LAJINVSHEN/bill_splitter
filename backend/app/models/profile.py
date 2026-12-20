@@ -43,6 +43,8 @@ class Profile(Base):
     payment_note: Mapped[str | None] = mapped_column(Text)
     # Others can find this account by its exact email or username (friend requests).
     discoverable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # Personal friend link (/f/<token>): whoever opens it signed in becomes a friend at once. Reset = new token.
+    friend_token: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
 
@@ -53,6 +55,7 @@ class Profile(Base):
         CheckConstraint("monthly_scan_quota >= 0", name="quota_nonneg"),
         CheckConstraint("default_currency ~ '^[A-Z]{3}$'", name="currency"),
         Index("uq_profiles_email_lower", text("lower(email)"), unique=True, postgresql_where=text("email IS NOT NULL")),
+        Index("uq_profiles_friend_token", "friend_token", unique=True, postgresql_where=text("friend_token IS NOT NULL")),
     )
 
 

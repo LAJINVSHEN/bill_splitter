@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Button } from '@/components/Button'
 import { Avatar, Notice } from '@/components/Display'
 import { Dialog, useToast } from '@/components/Feedback'
-import { SelectField } from '@/components/Field'
+import { SelectField, TextField } from '@/components/Field'
 import { Icon } from '@/components/Icon'
-import { useFriendAction, useFriends, useLinkPerson } from '@/data/queries'
+import { useAskFriend, useFriendAction, useFriends, useLinkPerson } from '@/data/queries'
+import { parseAdd } from '@/features/people/addSomeone'
 import { dayOf } from '@/features/home/format'
 import { ApiError } from '@/lib/api'
 import type { PersonOut } from '@/lib/types'
@@ -24,14 +25,17 @@ export function PersonDialog({ person, onClose, onBalance, onRemove }: {
 }) {
   const friends = useFriends(Boolean(person))
   const link = useLinkPerson()
+  const askFriend = useAskFriend()
   const act = useFriendAction()
   const toast = useToast()
   const [pick, setPick] = useState('')
+  const [ident, setIdent] = useState('')
   const [confirm, setConfirm] = useState<'unfriend' | 'block' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const close = () => {
     setPick('')
+    setIdent('')
     setConfirm(null)
     setError(null)
     onClose()
@@ -56,6 +60,20 @@ export function PersonDialog({ person, onClose, onBalance, onRemove }: {
         onError: fail,
       },
     )
+  const askByEmail = () => {
+    const intent = parseAdd(ident)
+    if (intent.kind !== 'ask') return setError('Type their email, or their user id with an @.')
+    askFriend.mutate(
+      { identifier: intent.identifier, person_id: person.id },
+      {
+        onSuccess: (out) => {
+          toast(out.status === 'accepted' ? `You and ${first} are friends: ${first}’s bills are shared` : `Asked ${intent.identifier}`)
+          setIdent('')
+        },
+        onError: fail,
+      },
+    )
+  }
   const takeBack = () => link.mutate({ personId: person.id, accountId: null }, { onError: fail })
   const end = (action: 'unfriend' | 'block') =>
     act.mutate(
@@ -90,11 +108,26 @@ export function PersonDialog({ person, onClose, onBalance, onRemove }: {
         {!isFriend && !person.pending_link_to && (
           <section aria-labelledby="pd-link" className="flex flex-col gap-3">
             <h3 id="pd-link" className="display-sm text-lg">Is {first} on even?</h3>
-            {candidates.length === 0 ? (
-              <p className="text-[15px] text-ink-2">Add {first} as a friend first, then link them here.</p>
-            ) : (
-              <>
-                <SelectField label="Their account" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {/* One request does both: friends, and these bills shared with them, on their one yes. */}
+            <form className="flex flex-col gap-3" noValidate onSubmit={(e) => { e.preventDefault(); askByEmail() }}>
+              <TextField
+                label={`${first}’s email or @id`}
+                placeholder="maya@gmail.com or @maya"
+                value={ident}
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={254}
+                onChange={(e) => { setIdent(e.target.value); setError(null) }}
+              />
+              <Button type="submit" className="self-start" icon={<Icon name="mail" size={18} />} loading={askFriend.isPending}>
+                Ask {first}
+              </Button>
+            </form>
+            {candidates.length > 0 && (
+              <div className="flex flex-col gap-3 border-t border-rule pt-3">
+                <SelectField label="Or one of your friends" value={pick} onChange={(e) => setPick(e.target.value)}>
                   <option value="">Choose a friend</option>
                   {candidates.map((f) => (
                     <option key={f.account.id} value={f.account.id}>
@@ -102,10 +135,10 @@ export function PersonDialog({ person, onClose, onBalance, onRemove }: {
                     </option>
                   ))}
                 </SelectField>
-                <Button className="self-start" icon={<Icon name="link" size={18} />} disabled={!pick} loading={link.isPending} onClick={ask}>
+                <Button variant="secondary" className="self-start" icon={<Icon name="link" size={18} />} disabled={!pick} loading={link.isPending} onClick={ask}>
                   Ask them to take over {first}
                 </Button>
-              </>
+              </div>
             )}
           </section>
         )}

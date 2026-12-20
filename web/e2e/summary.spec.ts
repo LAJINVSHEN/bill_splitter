@@ -49,6 +49,7 @@ async function mockBill(page: Page) {
     } })
     if (path === `/api/bills/${billId}` && method === 'GET') return route.fulfill({ json: bill })
     if (path === '/api/me/claims') return route.fulfill({ json: { items: [] } })
+    if (path === '/api/me/splitwise') return route.fulfill({ json: { enabled: false, connected: false, name: null, email: null, needs_reconnect: false } })
     state.unexpected.push(`${method} ${path}`)
     return route.abort('blockedbyclient')
   })

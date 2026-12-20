@@ -5,7 +5,7 @@ import { Button } from '@/components/Button'
 import { Avatar, Money } from '@/components/Display'
 import { Dialog, useToast } from '@/components/Feedback'
 import { Icon } from '@/components/Icon'
-import { useAnswerLink, useConfirmClaim, useFriendAction, useLinkPerson, useRejectClaim } from '@/data/queries'
+import { useAcceptFriend, useAnswerLink, useConfirmClaim, useFriendAction, useLinkPerson, useRejectClaim } from '@/data/queries'
 import { cn } from '@/lib/cn'
 import type { MailboxOut, MailRequest, MailUpdate } from '@/lib/types'
 import { ago, first, requestText, updateLink, updateText } from './text'
@@ -49,22 +49,49 @@ export function RequestRow({ r }: { r: MailRequest }) {
   return <FriendRequestRow r={r} />
 }
 
+const billsText = (n: number) => (n === 1 ? '1 bill' : `${n} bills`)
+
+/**
+ * One accept does everything: you become friends, the bills they had you on come with it, and
+ * (ticked by default when we spot one) your own placeholder for them becomes them too.
+ */
 function FriendRequestRow({ r }: { r: MailRequest }) {
   const act = useFriendAction()
+  const accept = useAcceptFriend()
   const toast = useToast()
   const [asking, setAsking] = useState(false)
+  const [merge, setMerge] = useState(true)
   const name = first(r.actor?.name)
-  const run = (action: 'accept' | 'decline' | 'block', then: string) =>
+  const run = (action: 'decline' | 'block', then: string) =>
     act.mutate(
       { action, id: action === 'block' ? (r.actor?.id ?? '') : r.id },
       { onSuccess: () => { setAsking(false); toast(then) }, onError: (e) => toast(e.message, 'danger') },
     )
-  const busy = act.isPending ? (act.variables?.action === 'accept' ? 'yes' : 'no') : null
+  const yes = () =>
+    accept.mutate(
+      { id: r.id, personId: merge ? r.guess?.person_id : null },
+      { onSuccess: () => toast(`You and ${name} are friends`), onError: (e) => toast(e.message, 'danger') },
+    )
+  const busy = accept.isPending ? 'yes' : act.isPending ? 'no' : null
+  const meta = [`@${r.actor?.username}`, r.bill_count ? `${billsText(r.bill_count)} come with it` : null, ago(r.created_at)]
+    .filter(Boolean).join(' · ')
   return (
     <>
-      <Row avatar={<Avatar name={r.actor?.name ?? '?'} seed={r.actor?.color_seed ?? 0} size={32} />} title={requestText(r)} meta={`@${r.actor?.username} · ${ago(r.created_at)}`}>
-        <Answers no="Decline" yes="Accept" busy={busy} onNo={() => setAsking(true)} onYes={() => run('accept', `You and ${name} are friends`)} />
+      <Row avatar={<Avatar name={r.actor?.name ?? '?'} seed={r.actor?.color_seed ?? 0} size={32} />} title={requestText(r)} meta={meta}>
+        <Answers no="Decline" yes="Accept" busy={busy} onNo={() => setAsking(true)} onYes={yes} />
       </Row>
+      {r.guess && (
+        <li className="border-b border-rule pb-2 pl-[44px]">
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-[15px]">
+            <input type="checkbox" className="h-5 w-5 shrink-0 accent-cobalt" checked={merge} onChange={(e) => setMerge(e.target.checked)} />
+            <span>
+              {r.guess.bill_count
+                ? `It’s your “${r.guess.name}” on ${billsText(r.guess.bill_count)}: share ${r.guess.bill_count === 1 ? 'it' : 'them'} with ${name}`
+                : `It’s your “${r.guess.name}”: keep them as one person`}
+            </span>
+          </label>
+        </li>
+      )}
       <Dialog
         open={asking}
         onClose={() => setAsking(false)}

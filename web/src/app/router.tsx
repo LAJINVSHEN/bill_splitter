@@ -21,6 +21,7 @@ function routes(): RouteObject[] {
   return [
   { path: '/login', ...page(() => import('@/routes/Login')), errorElement: <RouteError /> },
   { path: '/s/:token', ...page(() => import('@/routes/Share')), errorElement: <RouteError /> },
+  { path: '/privacy', ...page(() => import('@/routes/Privacy')), errorElement: <RouteError /> },
   {
     element: <RequireAuth />,
     errorElement: <RouteError />,
@@ -41,6 +42,8 @@ function routes(): RouteObject[] {
           { path: '/bills/:billId', ...page(() => import('@/routes/bill/Summary')) },
           { path: '/people', ...page(() => import('@/routes/People')) },
           { path: '/mailbox', ...page(() => import('@/routes/Mailbox')) },
+          { path: '/f/:token', ...page(() => import('@/routes/FriendLink')) },
+          { path: '/connect/splitwise', ...page(() => import('@/routes/ConnectSplitwise')) },
           { path: '/account', ...page(() => import('@/routes/Account')) },
           { element: <RequireAdmin />, children: [{ path: '/admin', ...page(() => import('@/routes/Admin')) }] },
           { path: '*', ...page(() => import('@/routes/NotFound')) },

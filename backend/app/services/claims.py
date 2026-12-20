@@ -156,7 +156,10 @@ async def claim_mine(db: AsyncSession, user: CurrentUser, bill_id: UUID, client_
     from app.services.bills import _reload_out, load_bill
     from app.services.split_view import split_out
 
+    from app.services.bills import not_in_splitwise
+
     bill = await load_bill(db, user, bill_id, for_update=True)
+    not_in_splitwise(bill)
     mine = next((p for p in split_out(bill, viewer_id=user.id).people if p.is_self), None)
     if mine is None:
         raise NotFound("Participant")

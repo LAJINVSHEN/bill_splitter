@@ -118,6 +118,8 @@ jobs:
             # per-user bucket; 300/min (production) 429s the later specs. Limiting stays on
             # (scan/public/admin limits unchanged); the default limit's 429 is covered by pytest.
             echo "RATE_LIMIT_DEFAULT=6000/minute"
+            # in-memory Splitwise (no real keys): its "sign-in" returns straight to the app
+            echo "SPLITWISE_BACKEND=fake"
           } > .env
 
       - name: Start Postgres 16 + API (dev auth routes enabled)

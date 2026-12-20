@@ -28,3 +28,13 @@ export function nameError(name: string): string | null {
   if (name.length > 60) return 'Keep it under 60 characters.'
   return null
 }
+
+/** The hue fewest people already have, so new people look different from the last few. */
+export function freshHue(people: ReadonlyArray<{ color_seed: number }>): number {
+  const used = new Map<number, number>(HUES.map((h) => [h.hue, 0]))
+  for (const p of people) {
+    const h = nearestHue(p.color_seed)
+    used.set(h, (used.get(h) ?? 0) + 1)
+  }
+  return [...used.entries()].sort((a, b) => a[1] - b[1])[0]?.[0] ?? 200
+}

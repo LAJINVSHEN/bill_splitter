@@ -70,9 +70,10 @@ async def list_bills(db: AsyncSession, account_id: UUID, *, statuses: list[str] 
 
 
 async def bills_with_open_balances(db: AsyncSession, account_id: UUID, *, for_update: bool = False) -> list[Bill]:
-    """Complete bills the account owns or is on, newest first."""
+    """Complete bills the account owns or is on, newest first. Bills sent to Splitwise are left
+    out: Splitwise owns their balance."""
     stmt = select(Bill).where(visible_to(account_id), Bill.deleted_at.is_(None),
-                              Bill.status == "complete").order_by(Bill.created_at.desc(), Bill.id.desc())
+                              Bill.status == "complete", Bill.splitwise_expense_id.is_(None)).order_by(Bill.created_at.desc(), Bill.id.desc())
     if for_update:
         stmt = _full(stmt.with_for_update(of=Bill)).execution_options(populate_existing=True)
     else:

@@ -7,6 +7,7 @@ Values come from the process environment first, then the **repo-root** ``.env``
 
 from __future__ import annotations
 
+import base64
 import hashlib
 from decimal import Decimal
 from functools import lru_cache
@@ -143,6 +144,15 @@ class Settings(BaseSettings):
     # Share links are HMAC(secret, link id) so a link can be shown again; rotating it kills every derived link.
     share_token_secret: str = ""
 
+    # --- Splitwise (optional: without a client id the feature hides itself) --
+    splitwise_backend: Literal["http", "fake"] = "http"
+    splitwise_client_id: str = ""
+    splitwise_client_secret: str = ""
+    # Must match the callback registered at secure.splitwise.com/apps; defaults to PUBLIC_APP_URL/connect/splitwise.
+    splitwise_redirect_uri: str = ""
+    # Fernet key for stored tokens; else derived from the service-role key (like share links).
+    splitwise_token_key: str = ""
+
     # ------------------------------------------------------------------------
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -182,6 +192,27 @@ class Settings(BaseSettings):
         if self.is_production:
             raise RuntimeError("SHARE_TOKEN_SECRET (or SUPABASE_SERVICE_ROLE_KEY) must be set in production")
         return b"even-dev-share-secret"
+
+    @property
+    def splitwise_enabled(self) -> bool:
+        return self.splitwise_backend == "fake" or bool(self.splitwise_client_id and self.splitwise_client_secret)
+
+    @property
+    def splitwise_callback(self) -> str:
+        return self.splitwise_redirect_uri or f"{self.public_app_url or 'http://localhost:5173'}/connect/splitwise"
+
+    @property
+    def splitwise_fernet_key(self) -> bytes:
+        """A urlsafe-base64 32-byte key (what Fernet wants)."""
+        if self.splitwise_token_key:
+            return self.splitwise_token_key.encode()
+        if self.supabase_service_role_key:
+            seed = hashlib.sha256(b"even-splitwise-v1:" + self.supabase_service_role_key.encode()).digest()
+        elif self.is_production:
+            raise RuntimeError("SPLITWISE_TOKEN_KEY (or SUPABASE_SERVICE_ROLE_KEY) must be set in production")
+        else:
+            seed = hashlib.sha256(b"even-dev-splitwise-key").digest()
+        return base64.urlsafe_b64encode(seed)
 
     @property
     def async_database_url(self) -> str:

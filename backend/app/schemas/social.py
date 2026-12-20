@@ -22,6 +22,10 @@ class FriendRequestIn(InputModel):
     # Exact email or user id ("@" optional). Or, for someone you already share a bill with, their account id.
     identifier: Annotated[CleanStr, Field(min_length=2, max_length=254)] | None = None
     account_id: UUID | None = None
+    # Your placeholder for them: accepting links it (its bills are shared with them), one yes for both.
+    person_id: UUID | None = None
+    # The placeholder was just named from what you typed: it takes their account name on accept.
+    rename_on_accept: bool = False
 
     @model_validator(mode="after")
     def _one(self) -> FriendRequestIn:
@@ -65,6 +69,33 @@ class FriendsOut(OutputModel):
     suggestions: list[Suggestion]  # people you share bills with: one tap to ask
 
 
+class FriendAcceptIn(InputModel):
+    person_id: UUID | None = None  # your placeholder for them: it becomes them, with its bills
+
+
+class FriendLinkOut(OutputModel):
+    token: str  # /f/<token>
+
+
+class PlaceholderGuess(OutputModel):
+    person_id: UUID
+    name: str
+    bill_count: int
+
+
+class FriendLinkPreview(OutputModel):
+    """What opening someone's friend link shows you."""
+
+    account: AccountBrief
+    status: Literal["self", "friends", "can_add"]
+    person_id: UUID | None = None  # friends: your entry for them
+    guess: PlaceholderGuess | None = None  # can_add: your placeholder that is probably them
+
+
+class FriendLinkAcceptIn(InputModel):
+    person_id: UUID | None = None
+
+
 # ---------------------------------------------------------------------------- placeholder links
 class PersonLinkIn(InputModel):
     account_id: UUID  # one of your friends
@@ -84,7 +115,8 @@ class MailRequest(OutputModel):
     bill_id: UUID | None = None
     bill_title: str | None = None
     bill_date: date | None = None
-    bill_count: int | None = None  # link_invite: bills that come with it
+    bill_count: int | None = None  # link_invite / friend_request: bills that come with it (their placeholder)
+    guess: PlaceholderGuess | None = None  # friend_request: your placeholder that is probably them
     amount_cents: int | None = None
     currency: str | None = None
     expected_total_cents: int | None = None

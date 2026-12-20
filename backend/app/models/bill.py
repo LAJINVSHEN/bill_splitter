@@ -60,6 +60,15 @@ class Bill(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL")
     )
+    # Sent to Splitwise: from then on Splitwise owns its balance (even's settle-up leaves it out).
+    # splitwise_version is the bill version that was sent, so a later edit shows "Update Splitwise".
+    splitwise_expense_id: Mapped[int | None] = mapped_column(BigInteger)
+    splitwise_group_id: Mapped[int | None] = mapped_column(BigInteger)
+    splitwise_version: Mapped[int | None] = mapped_column(Integer)
+    splitwise_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    splitwise_sent_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
 

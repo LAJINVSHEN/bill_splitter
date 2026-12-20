@@ -3,7 +3,10 @@ import { EqualsMark } from '@/components/Brand'
 import { Button } from '@/components/Button'
 import { Avatar, Notice } from '@/components/Display'
 import { Icon } from '@/components/Icon'
-import { useCreatePerson, useGroups, usePeople } from '@/data/queries'
+import { useToast } from '@/components/Feedback'
+import { useAskFriend, useCreatePerson, useGroups, usePeople } from '@/data/queries'
+import { freshHue } from '@/features/home/people'
+import { likelyPlaceholders, parseAdd } from '@/features/people/addSomeone'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import type { UUID } from '@/lib/types'
@@ -22,7 +25,9 @@ const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
  * Who's splitting: "Me" first, then saved people by recency, as checkboxes with their colour.
- * Type to find someone; Enter or + adds a new person and ticks them. Friends with an account show
+ * Type to find someone; Enter or + adds a new person and ticks them. Type an email or @id and
+ * they're asked to be friends from right here: they're on the bill at once (as a placeholder),
+ * and their one "yes" shares it with them. Friends with an account show
  * their @id (the bill is shared with them); a saved group ticks all its people in one tap.
  * Controlled: `selected` is ordered (Me first); rows never jump when ticked.
  */
@@ -48,6 +53,8 @@ export function PeoplePicker({
   const people = usePeople()
   const groups = useGroups()
   const create = useCreatePerson()
+  const askFriend = useAskFriend()
+  const toast = useToast()
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(false)
   const inputId = useId()
@@ -68,7 +75,10 @@ export function PeoplePicker({
     return [...list].sort((a, b) => rank(a) - rank(b))
   }, [people.data, known, pinned])
 
-  const q = norm(query)
+  const intent = parseAdd(query)
+  const asking = intent.kind === 'ask'
+  const likely = asking ? likelyPlaceholders(people.data ?? [], intent.name) : []
+  const q = asking ? '' : norm(query)
   const matches = q ? all.filter((p) => norm(p.name).includes(q)) : all
   const exact = q ? all.find((p) => norm(p.name) === q) : undefined
   const visible = q || expanded ? matches : matches.slice(0, Math.max(SHOW, pinned.length + 1))
@@ -87,7 +97,30 @@ export function PeoplePicker({
     onChange([...selected, ...fresh])
   }
 
+  /** Ask them to be friends, carrying a placeholder (theirs-to-be), and tick it on this bill. */
+  const askFor = async (existing?: UUID) => {
+    if (intent.kind !== 'ask') return
+    try {
+      let id = existing
+      if (!id) {
+        const p = await create.mutateAsync({ name: intent.name, color_seed: freshHue(people.data ?? []) })
+        id = p.id
+      }
+      const out = await askFriend.mutateAsync({ identifier: intent.identifier, person_id: id, rename_on_accept: !existing })
+      setPinned((list) => (list.includes(id) ? list : [...list, id]))
+      if (!selected.includes(id)) onChange([...selected, id])
+      setQuery('')
+      toast(out.status === 'accepted' ? 'You’re friends now: this bill is shared with them' : `Asked ${intent.identifier}. They’re on this bill now`)
+    } catch {
+      /* shown below */
+    }
+  }
+
   const addOrPick = async () => {
+    if (asking) {
+      if (likely.length > 1) return // ambiguous: pick a row
+      return askFor(likely[0]?.id)
+    }
     const name = query.trim().replace(/\s+/g, ' ')
     if (!name) return
     if (exact) {
@@ -123,8 +156,9 @@ export function PeoplePicker({
           onChange={(e) => {
             setQuery(e.target.value)
             create.reset()
+            askFriend.reset()
           }}
-          placeholder="Add or find someone"
+          placeholder="Add or find someone, or an email"
           autoComplete="off"
           enterKeyHint="done"
           maxLength={60}
@@ -132,18 +166,18 @@ export function PeoplePicker({
         />
         <button
           type="submit"
-          aria-label={exact ? `Add ${exact.name}` : query.trim() ? `Add ${query.trim()} as a new person` : 'Add person'}
-          disabled={!query.trim() || create.isPending}
-          aria-busy={create.isPending || undefined}
+          aria-label={asking ? `Ask ${query.trim()} to be friends` : exact ? `Add ${exact.name}` : query.trim() ? `Add ${query.trim()} as a new person` : 'Add person'}
+          disabled={!query.trim() || create.isPending || askFriend.isPending}
+          aria-busy={create.isPending || askFriend.isPending || undefined}
           className="grid h-12 w-12 shrink-0 place-items-center rounded-[var(--radius-control)] bg-ink text-white disabled:bg-mist-2 disabled:text-ink-2"
         >
-          {create.isPending ? <EqualsMark size="sm" moving tone="white" /> : <Icon name="plus" />}
+          {create.isPending || askFriend.isPending ? <EqualsMark size="sm" moving tone="white" /> : <Icon name="plus" />}
         </button>
       </form>
 
-      {create.error && (
+      {(create.error || askFriend.error) && (
         <p role="alert" className="text-[15px] font-semibold text-danger">
-          {create.error instanceof ApiError ? create.error.message : 'Couldn’t add them. Try again.'}
+          {(create.error ?? askFriend.error) instanceof ApiError ? (create.error ?? askFriend.error)?.message : 'Couldn’t add them. Try again.'}
         </p>
       )}
       {people.error && !people.data && (
@@ -178,6 +212,29 @@ export function PeoplePicker({
       )}
 
       <ul aria-label="People" aria-busy={people.isPending || undefined}>
+        {asking && (
+          <>
+            {likely.map((p) => (
+              <li key={`ask-${p.id}`} className="border-b border-rule">
+                <button type="button" onClick={() => void askFor(p.id)} disabled={askFriend.isPending} className="flex min-h-[52px] w-full items-center gap-3 text-left text-[16px] font-semibold text-cobalt">
+                  <Avatar name={p.name} seed={p.color_seed} />
+                  <span className="min-w-0 flex-1 truncate">Ask {query.trim()}: it’s {p.name}</span>
+                </button>
+              </li>
+            ))}
+            <li className="border-b border-rule">
+              <button type="button" onClick={() => void askFor()} disabled={askFriend.isPending || create.isPending} className="flex min-h-[52px] w-full items-center gap-3 text-left text-[16px] font-semibold text-cobalt">
+                <span className="grid h-[22px] w-[22px] place-items-center">
+                  <Icon name="mail" size={20} />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {likely.length ? `Ask ${query.trim()} as someone new` : `Ask ${query.trim()} to be friends`}
+                </span>
+              </button>
+              <p className="-mt-1 pb-2 pl-[34px] text-[14px] text-ink-2">They’re on this bill now; it’s shared with them once they say yes.</p>
+            </li>
+          </>
+        )}
         {q && !exact && (
           <li className="border-b border-rule">
             <button type="button" onClick={() => void addOrPick()} disabled={create.isPending} className="flex min-h-[52px] w-full items-center gap-3 text-left text-[16px] font-semibold text-cobalt">

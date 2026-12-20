@@ -22,6 +22,7 @@ from app.devtools import dev_auth_enabled
 from app.errors import CatchAllMiddleware, install_exception_handlers
 from app.integrations.azure_ocr import build_ocr
 from app.integrations.llm import build_llm
+from app.integrations.splitwise import build_splitwise
 from app.integrations.storage import build_storage
 from app.integrations.supabase_admin import SupabaseAdmin, SupabaseAdminError, build_supabase_admin
 from app.logging_setup import setup_logging
@@ -59,7 +60,8 @@ def _auth_admin(settings: Settings) -> SupabaseAdmin:
 
 def build_services(settings: Settings, runner: JobRunner) -> Services:
     services = Services(settings=settings, storage=build_storage(settings), ocr=build_ocr(settings),
-                        llm=build_llm(settings), auth_admin=_auth_admin(settings), runner=runner)
+                        llm=build_llm(settings), auth_admin=_auth_admin(settings), runner=runner,
+                        splitwise=build_splitwise(settings))
     runner.services = services
     return services
 

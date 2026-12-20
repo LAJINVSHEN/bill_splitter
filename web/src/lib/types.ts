@@ -337,6 +337,17 @@ export interface BillOut {
   my_person_id?: UUID | null
   /** who saved last, when it wasn't you */
   updated_by_name?: string | null
+  /** in Splitwise: Splitwise owns its balance from then on */
+  splitwise?: SplitwiseState | null
+}
+
+export interface SplitwiseState {
+  expense_id: number
+  /** null = between friends (no group) */
+  group_id: number | null
+  sent_at: string
+  /** edited since it was sent */
+  stale: boolean
 }
 
 export interface LiveOut {
@@ -402,6 +413,8 @@ export interface BillSummaryOut {
   /** set when someone else's bill is shared with you */
   owner_name?: string | null
   shared?: boolean
+  /** Splitwise owns its balance (unsettled_count is then 0) */
+  in_splitwise?: boolean
   created_at: string
   updated_at: string
 }
@@ -606,6 +619,76 @@ export interface MailRequest {
   amount_cents: Minor | null
   currency: string | null
   expected_total_cents: Minor | null
+  /** friend_request: your placeholder that is probably them */
+  guess?: PlaceholderGuess | null
+}
+
+export interface PlaceholderGuess {
+  person_id: UUID
+  name: string
+  bill_count: number
+}
+
+export interface FriendLinkPreview {
+  account: AccountBrief
+  status: 'self' | 'friends' | 'can_add'
+  person_id: UUID | null
+  guess: PlaceholderGuess | null
+}
+
+// ---- Splitwise -----------------------------------------------------------------------------------
+export interface SplitwiseStatus {
+  /** false: not set up on this server (the app shows nothing) */
+  enabled: boolean
+  connected: boolean
+  name: string | null
+  email: string | null
+  needs_reconnect: boolean
+}
+
+export interface SwUser {
+  id: number
+  name: string
+  email: string | null
+}
+
+export interface SwGroup {
+  id: number
+  name: string
+  /** you included */
+  members: SwUser[]
+}
+
+export interface SplitwisePersonPlan {
+  person_id: UUID
+  name: string
+  color_seed: number
+  is_self: boolean
+  is_payer: boolean
+  owed_cents: Minor
+  match: SwUser | null
+  how: 'you' | 'saved' | 'account' | 'name' | null
+  settled: boolean
+}
+
+export interface SplitwisePlan {
+  status: SplitwiseStatus
+  ready: boolean
+  problem: string | null
+  cost_cents: Minor
+  currency: string
+  me: SwUser | null
+  friends: SwUser[]
+  groups: SwGroup[]
+  /** 0 = between friends */
+  suggested_group_id: number
+  people: SplitwisePersonPlan[]
+}
+
+export interface SplitwisePick {
+  person_id: UUID
+  sw_user_id?: number
+  invite?: { email: string; first_name: string; last_name?: string }
 }
 
 export type MailUpdateKind =
@@ -634,7 +717,7 @@ export interface MailUpdate {
   bill_id: UUID | null
   bill_title: string | null
   count: number
-  data: { person_name?: string; group?: string; currency?: string; rows?: PlanRow[] }
+  data: { person_name?: string; group?: string; currency?: string; rows?: PlanRow[]; via?: 'link' }
   unread: boolean
   at: string
 }

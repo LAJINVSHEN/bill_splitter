@@ -5,7 +5,8 @@ import { Dialog, useToast } from '@/components/Feedback'
 import { TextField } from '@/components/Field'
 import { Icon } from '@/components/Icon'
 import { PaidToggle } from '@/components/PaidToggle'
-import { useDeleteGroup, useGroups, usePeople, useRecordSettleUp, useSaveGroup, useSendPlan, useSettleUp, useUndoSettleUp } from '@/data/queries'
+import { useCreatePerson, useDeleteGroup, useGroups, usePeople, useRecordSettleUp, useSaveGroup, useSendPlan, useSettleUp, useUndoSettleUp } from '@/data/queries'
+import { freshHue } from '@/features/home/people'
 import { payLine } from '@/features/settle/logic'
 import { ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -79,7 +80,24 @@ function GroupEditor({ group, people, onClose }: { group: GroupOut | null; peopl
   const [name, setName] = useState(group?.name ?? '')
   const [ids, setIds] = useState<string[]>(group?.person_ids ?? [])
   const [error, setError] = useState<string | null>(null)
-  const choices = people.filter((p) => !p.is_self)
+  const create = useCreatePerson()
+  const [newName, setNewName] = useState('')
+  const [added, setAdded] = useState<PersonOut[]>([])
+  const choices = [...people.filter((p) => !p.is_self), ...added.filter((a) => !people.some((p) => p.id === a.id))]
+
+  /** Someone new straight into the group (saved to your people too), no trip to People first. */
+  async function addNew() {
+    const name = newName.trim().replace(/\s+/g, ' ')
+    if (!name) return
+    try {
+      const p = await create.mutateAsync({ name, color_seed: freshHue(people) })
+      setAdded((list) => [...list, p])
+      setIds((list) => [...list, p.id])
+      setNewName('')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Couldn’t add them. Try again.')
+    }
+  }
 
   async function submit() {
     if (!name.trim()) return setError('Give the group a name.')
@@ -132,6 +150,14 @@ function GroupEditor({ group, people, onClose }: { group: GroupOut | null; peopl
               </li>
             ))}
           </ul>
+          <div className="mt-2 flex items-start gap-2.5">
+            <div className="min-w-0 flex-1">
+              <TextField label="Add someone new" hideLabel placeholder="Add someone new" value={newName} maxLength={60} autoComplete="off"
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addNew() } }} />
+            </div>
+            <Button variant="secondary" loading={create.isPending} disabled={!newName.trim()} onClick={() => void addNew()}>Add</Button>
+          </div>
         </fieldset>
       </div>
     </Dialog>

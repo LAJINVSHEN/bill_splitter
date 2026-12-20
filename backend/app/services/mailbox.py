@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.middleware.auth import CurrentUser
 from app.models import Bill, BillParticipant, Friendship, MailboxItem, PaymentClaim, Person, PersonLink, Profile
-from app.schemas.social import AccountBrief, MailboxOut, MailRequest, MailSent, MailUpdate
+from app.schemas.social import AccountBrief, MailboxOut, MailRequest, MailSent, MailUpdate, PlaceholderGuess
 
 UPDATES_KEPT = timedelta(days=60)
 UPDATES_SHOWN = 50
@@ -83,14 +83,25 @@ async def _requests(db: AsyncSession, user: CurrentUser) -> list[MailRequest]:
         .where(PaymentClaim.owner_id == user.id, PaymentClaim.status == "claimed", Bill.deleted_at.is_(None)))).all()
     actors = await briefs(db, user.id, {f.requester_id for f in friend_rows} | {link.inviter_id for link, _ in link_rows}
                           | {c.claimed_by for c, *_ in claim_rows if c.claimed_by})
+    from app.services.friends import suggest_placeholder
+
     counts: dict[UUID, int] = {}
-    if link_rows:
+    carried = [link.person_id for link, _ in link_rows] + [f.person_id for f in friend_rows if f.person_id]
+    if carried:
         counts = dict((await db.execute(
             select(BillParticipant.person_id, func.count()).join(Bill, Bill.id == BillParticipant.bill_id)
-            .where(BillParticipant.person_id.in_([link.person_id for link, _ in link_rows]),
+            .where(BillParticipant.person_id.in_(carried),
                    Bill.deleted_at.is_(None)).group_by(BillParticipant.person_id))).all())
-    out = [MailRequest(kind="friend_request", id=f.id, created_at=f.created_at, actor=actors.get(f.requester_id))
-           for f in friend_rows if f.requester_id in actors]
+    out = []
+    for f in friend_rows:
+        actor = actors.get(f.requester_id)
+        if actor is None:
+            continue
+        guess = await suggest_placeholder(db, user.id, actor.name)
+        out.append(MailRequest(
+            kind="friend_request", id=f.id, created_at=f.created_at, actor=actor,
+            bill_count=counts.get(f.person_id, 0) if f.person_id else None,
+            guess=PlaceholderGuess(person_id=guess[0].id, name=guess[0].name, bill_count=guess[1]) if guess else None))
     out += [MailRequest(kind="link_invite", id=link.id, created_at=link.created_at, actor=actors.get(link.inviter_id),
                         person_name=name, bill_count=counts.get(link.person_id, 0))
             for link, name in link_rows]

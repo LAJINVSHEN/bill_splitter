@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { slowNetwork } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { EqualsMark } from './Brand'
@@ -70,6 +70,8 @@ export function Dialog({
   footer?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  // one id per dialog: a page can hold several (Share, Convert, Delete…), each named by its own title
+  const titleId = useId()
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -87,11 +89,11 @@ export function Dialog({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
       className="fixed inset-x-0 bottom-0 top-auto m-0 max-h-[88dvh] w-full max-w-none overflow-auto rounded-t-[14px] bg-paper p-0 text-ink backdrop:bg-ink/40 md:inset-0 md:m-auto md:h-fit md:w-[min(520px,calc(100%-2rem))] md:rounded-[var(--radius-panel)]"
     >
       <div className="flex items-center justify-between gap-3 px-5 pt-4">
-        <h2 id="dialog-title" className="display-sm text-xl">
+        <h2 id={titleId} className="display-sm text-xl">
           {title}
         </h2>
         <button type="button" aria-label="Close" onClick={onClose} className="-mr-2 grid h-11 w-11 place-items-center text-ink">
