@@ -102,6 +102,21 @@ def _reason(errors: Any) -> str:
     return str(errors or "Splitwise said no.")
 
 
+def _why(resp: httpx.Response) -> str:
+    """Splitwise's own reason for a refusal (OAuth `error`/`error_description`, or API `errors`), for logs.
+    Never echoes tokens: only those fields are read."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return f"HTTP {resp.status_code}"
+    if not isinstance(body, dict):
+        return f"HTTP {resp.status_code}"
+    parts = [str(body[k]) for k in ("error", "error_description") if body.get(k)]
+    if body.get("errors"):
+        parts.append(_reason(body["errors"]))
+    return f"HTTP {resp.status_code} " + ("; ".join(parts) or "(no reason given)")
+
+
 class HttpSplitwise:
     def __init__(self, client_id: str, client_secret: str, http: httpx.AsyncClient | None = None) -> None:
         self.client_id, self.client_secret = client_id, client_secret
@@ -116,7 +131,7 @@ class HttpSplitwise:
         except httpx.HTTPError as exc:
             raise SplitwiseUnavailable(str(exc)) from exc
         if resp.status_code == 401:
-            raise SplitwiseAuthError("Splitwise refused the token")
+            raise SplitwiseAuthError(f"Splitwise refused the token: {_why(resp)}")
         if resp.status_code == 429 or resp.status_code >= 500:
             raise SplitwiseUnavailable(f"Splitwise answered {resp.status_code}")
         try:
