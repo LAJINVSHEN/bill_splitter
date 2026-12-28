@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { Button } from '@/components/Button'
 import { Notice } from '@/components/Display'
 import { Dialog, useToast } from '@/components/Feedback'
-import { useUnlinkSplitwise } from '@/data/queries'
+import { useSendSplitwisePayments, useUnlinkSplitwise } from '@/data/queries'
 import { ApiError } from '@/lib/api'
 import type { BillOut } from '@/lib/types'
-import { splitwiseUrl } from './logic'
+import { splitwiseLine, splitwiseUrl } from './logic'
 
 /**
  * The bill's one line about money, once it's in Splitwise: Splitwise owns the balance. The owner
@@ -15,6 +15,8 @@ import { splitwiseUrl } from './logic'
 export function InSplitwise({ bill, onUpdate }: { bill: BillOut; onUpdate: () => void }) {
   const sw = bill.splitwise
   const [back, setBack] = useState(false)
+  const payments = useSendSplitwisePayments(bill.id)
+  const toast = useToast()
   if (!sw) return null
   const owner = bill.role !== 'member'
   return (
@@ -23,11 +25,20 @@ export function InSplitwise({ bill, onUpdate }: { bill: BillOut; onUpdate: () =>
         <span className="flex flex-col">
           <span className="text-base font-semibold text-cobalt-ink">In Splitwise</span>
           <span className="text-[14px] text-ink-2">
-            {sw.stale && owner ? 'Changed since you sent it' : 'Settle up there. even keeps the receipt and who had what.'}
+            {splitwiseLine(sw, owner)}
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-x-4">
           {owner && sw.stale && <Button variant="quiet" onClick={onUpdate}>Update Splitwise</Button>}
+          {owner && !sw.stale && sw.payments_pending > 0 && (
+            <Button
+              variant="quiet"
+              loading={payments.isPending}
+              onClick={() => payments.mutate(undefined, { onSuccess: () => toast('Splitwise is up to date'), onError: (err) => toast(err.message, 'danger') })}
+            >
+              Send to Splitwise
+            </Button>
+          )}
           <a href={splitwiseUrl(sw.group_id)} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center text-[15px] font-bold text-cobalt hover:text-cobalt-ink">
             Open Splitwise
           </a>

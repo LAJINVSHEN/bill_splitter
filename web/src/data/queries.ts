@@ -912,6 +912,10 @@ export const useSendToSplitwise = (billId: UUID) =>
     api<BillOut>(`/bills/${billId}/splitwise`, { method: 'POST', body }),
   )
 
+/** Record the "Paid" marks Splitwise doesn't have yet. */
+export const useSendSplitwisePayments = (billId: UUID) =>
+  useSplitwiseBillMutation(billId, () => api<BillOut>(`/bills/${billId}/splitwise/payments`, { method: 'POST' }))
+
 /** Track the bill in even again; `remote` also deletes the copy in Splitwise. */
 export const useUnlinkSplitwise = (billId: UUID) =>
   useSplitwiseBillMutation(billId, (remote: boolean) => api<BillOut>(`/bills/${billId}/splitwise?remote=${remote}`, { method: 'DELETE' }))

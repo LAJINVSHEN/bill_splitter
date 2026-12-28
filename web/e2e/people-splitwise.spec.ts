@@ -111,7 +111,11 @@ test('a finished bill goes to Splitwise as exact shares, then Splitwise owns it,
 
   const main = page.locator('main')
   await expect(main.getByText('In Splitwise', { exact: true })).toBeVisible()
-  await expect(main.getByRole('list', { name: 'People' }).getByRole('button', { name: /Received|Paid/ })).toHaveCount(0)
+  // Received here is recorded in Splitwise too, and the bill stays in step with it
+  const received = main.getByRole('list', { name: 'People' }).getByRole('button', { name: 'Received' }).first()
+  await received.click()
+  await expect(received).toHaveAttribute('aria-pressed', 'true')
+  await expect(main.getByText('Mark people paid here', { exact: false })).toBeVisible()
   await expectNoHorizontalOverflow(page)
   await shot(page, 'in-splitwise', info.project.name)
 

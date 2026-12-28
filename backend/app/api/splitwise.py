@@ -62,6 +62,12 @@ async def send(bill_id: UUID, data: SplitwiseSendIn, user: CurrentUserDep, db: D
     return await svc.send(db, services.settings, services.splitwise, user, bill_id, data)
 
 
+@router.post("/bills/{bill_id}/splitwise/payments", response_model=BillOut)
+async def send_payments(bill_id: UUID, user: CurrentUserDep, db: DB, services: ServicesDep) -> BillOut:
+    """Record the "Paid" marks Splitwise doesn't have yet (after it was down, or from before this existed)."""
+    return await svc.send_payments(db, services.settings, services.splitwise, user, bill_id)
+
+
 @router.delete("/bills/{bill_id}/splitwise", response_model=BillOut)
 async def unlink(bill_id: UUID, user: CurrentUserDep, db: DB, services: ServicesDep,
                  remote: Annotated[bool, Query()] = False) -> BillOut:

@@ -11,6 +11,7 @@ it refused something, so every call checks ``errors`` / ``success`` and raises
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -70,6 +71,15 @@ class SwToken:
     expires_in: int | None = None
 
 
+@dataclass(frozen=True)
+class SwExpense:
+    """An expense as Splitwise saved it: its id, and who is on it (people invited by email get ids)."""
+
+    id: int
+    users: tuple[SwUser, ...] = ()
+    payment: bool = False
+
+
 def authorize_url(client_id: str, redirect_uri: str, state: str) -> str:
     return f"{AUTHORIZE_URL}?" + urlencode({"response_type": "code", "client_id": client_id,
                                            "redirect_uri": redirect_uri, "state": state})
@@ -82,7 +92,7 @@ class SplitwiseClient(Protocol):
     async def friends(self, token: str) -> list[SwUser]: ...
     async def groups(self, token: str) -> list[SwGroup]: ...
     async def add_user_to_group(self, token: str, group_id: int, user: dict[str, Any]) -> SwUser: ...
-    async def create_expense(self, token: str, form: dict[str, Any]) -> int: ...
+    async def create_expense(self, token: str, form: dict[str, Any]) -> SwExpense: ...
     async def update_expense(self, token: str, expense_id: int, form: dict[str, Any]) -> None: ...
     async def delete_expense(self, token: str, expense_id: int) -> None: ...
 
@@ -121,6 +131,7 @@ class HttpSplitwise:
     def __init__(self, client_id: str, client_secret: str, http: httpx.AsyncClient | None = None) -> None:
         self.client_id, self.client_secret = client_id, client_secret
         self.http = http or httpx.AsyncClient(timeout=TIMEOUT)
+        self.auth_retry_seconds = 1.0
 
     def authorize_url(self, redirect_uri: str, state: str) -> str:
         return authorize_url(self.client_id, redirect_uri, state)
@@ -145,8 +156,17 @@ class HttpSplitwise:
         return body if isinstance(body, dict) else {}
 
     async def _api(self, token: str, method: str, path: str, json: dict[str, Any] | None = None) -> dict[str, Any]:
-        return await self._send(method, f"{API_BASE}/{path}", json=json,
-                                headers={"Authorization": f"Bearer {token}"})
+        async def call() -> dict[str, Any]:
+            return await self._send(method, f"{API_BASE}/{path}", json=json,
+                                    headers={"Authorization": f"Bearer {token}"})
+
+        try:
+            return await call()
+        except SplitwiseAuthError:
+            # Saved connections are kept until Splitwise really ends them: a lone 401 (nothing was done)
+            # must not make anyone sign in again.
+            await asyncio.sleep(self.auth_retry_seconds)
+            return await call()
 
     async def exchange_code(self, code: str, redirect_uri: str) -> SwToken:
         body = await self._send("POST", TOKEN_URL, data={
@@ -179,12 +199,14 @@ class HttpSplitwise:
             raise SplitwiseRejected(_reason(body.get("errors")))
         return _user(body["user"])
 
-    async def create_expense(self, token: str, form: dict[str, Any]) -> int:
+    async def create_expense(self, token: str, form: dict[str, Any]) -> SwExpense:
         body = await self._api(token, "POST", "create_expense", form)
         expenses = body.get("expenses") or []
         if not expenses:
             raise SplitwiseRejected("Splitwise didn't make the expense.")
-        return int(expenses[0]["id"])
+        made = expenses[0]
+        return SwExpense(id=int(made["id"]), payment=bool(made.get("payment")),
+                         users=tuple(_user(u["user"]) for u in made.get("users") or [] if u.get("user")))
 
     async def update_expense(self, token: str, expense_id: int, form: dict[str, Any]) -> None:
         await self._api(token, "POST", f"update_expense/{expense_id}", form)
@@ -304,13 +326,16 @@ class FakeSplitwise:
         if round(owed, 2) != round(float(cost), 2) or round(paid, 2) != round(float(cost), 2):
             raise SplitwiseRejected("The shares don't add up to the total cost")
 
-    async def create_expense(self, token: str, form: dict[str, Any]) -> int:
+    async def create_expense(self, token: str, form: dict[str, Any]) -> SwExpense:
         self.calls.append("create_expense")
         me = self._who(token)
         self._check(me, form)
         expense_id = next(self._ids)
         self.expenses[expense_id] = dict(form)
-        return expense_id
+        users = tuple(SwUser(id=int(form.get(f"users__{i}__user_id") or next(self._ids)),
+                             first_name=form.get(f"users__{i}__first_name", ""))
+                      for i in range(sum(k.endswith("__owed_share") for k in form)))
+        return SwExpense(id=expense_id, users=users, payment=bool(form.get("payment")))
 
     async def update_expense(self, token: str, expense_id: int, form: dict[str, Any]) -> None:
         self.calls.append("update_expense")

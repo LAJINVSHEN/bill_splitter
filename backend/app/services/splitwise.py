@@ -7,6 +7,11 @@ Fallback first. Splitwise is someone else's API, so even never depends on it:
 - a bill in Splitwise can always go back to being tracked in even (``unlink``), with or
   without deleting the Splitwise copy.
 Once a bill is in Splitwise, Splitwise owns its balance: even's settle-up leaves it out.
+
+Payments go one way, even → Splitwise. "Paid" on a sent bill is recorded there as a payment, and
+undoing it removes that payment. Payments made in Splitwise are never read back: they are between
+people (and rerouted by "simplify debts"), not for a bill. even is saved first, so a mark is never
+lost; whatever Splitwise couldn't take shows as ``payments_pending`` until it's sent.
 """
 
 from __future__ import annotations
@@ -23,11 +28,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.core.currencies import exponent
-from app.core.splitwise_payload import PayloadError, PersonLines, Share, Who, details, expense_form
+from app.core.splitwise_payload import PayloadError, PersonLines, Share, Who, details, expense_form, payment_form
 from app.errors import AppError, BadRequest, Conflict
 from app.integrations.splitwise import (
     SplitwiseAuthError,
     SplitwiseClient,
+    SplitwiseError,
     SplitwiseRejected,
     SplitwiseUnavailable,
     SwGroup,
@@ -56,7 +62,7 @@ from app.schemas.splitwise import (
 )
 from app.services import bills as bills_svc
 from app.services.friends import same_person
-from app.services.split_view import split_out
+from app.services.split_view import effective_payer, split_out
 
 logger = logging.getLogger(__name__)
 
@@ -400,12 +406,9 @@ async def send(db: AsyncSession, settings: Settings, client: SplitwiseClient | N
                     owed_cents=sp.total_cents)
               for sp in split.people if sp.person_id in who]
     exp = exponent(bill.currency)
-    settled = [names[p.person_id] for p in bill.participants if p.settled_at is not None]
     note_bits = []
     if bill.settle_currency and bill.fx_rate:
         note_bits.append(f"Rate used in even: 1 {bill.currency} = {bill.fx_rate.normalize():f} {bill.settle_currency}")
-    if settled:
-        note_bits.append(f"Already paid in even: {', '.join(settled)}")
     lines = [PersonLines(name="You" if sp.person_id in selves else names[sp.person_id], total_cents=sp.total_cents,
                          items=[(i.name, i.share_cents) for i in sp.items], adjustment_cents=sp.adjustment_cents)
              for sp in split.people]
@@ -422,7 +425,9 @@ async def send(db: AsyncSession, settings: Settings, client: SplitwiseClient | N
         await _guard(db, conn, sw.update_expense(token, bill.splitwise_expense_id, form))
         expense_id = bill.splitwise_expense_id
     else:
-        expense_id = await _guard(db, conn, sw.create_expense(token, form))
+        made = await _guard(db, conn, sw.create_expense(token, form))
+        expense_id = made.id
+        _name_invited(who, made.users)
 
     # The Splitwise call may have ended the transaction (a refused token commits); load again to write.
     bill = await bills_svc.load_bill(db, user, bill_id, for_update=True, owner_only=True)
@@ -441,6 +446,118 @@ async def send(db: AsyncSession, settings: Settings, client: SplitwiseClient | N
         for g in await _even_groups_like(db, user.id, bill):
             g.splitwise_group_id = group_id
     await db.commit()
+    # Anyone already paid in even is paid in Splitwise too. The bill is there either way.
+    try:
+        await _push_payments(db, settings, sw, user, bill_id, resend=True)
+    except AppError as exc:
+        logger.warning("splitwise payments not recorded after sending: %s", exc.code)
+    db.expunge_all()
+    return await bills_svc.get_bill(db, user, bill_id)
+
+
+def _name_invited(who: dict[UUID, Who], users: tuple[SwUser, ...]) -> None:
+    """Someone invited by email has a Splitwise id once the expense exists: remember it (payments need it)."""
+    known = {w.user_id for w in who.values() if w.user_id is not None}
+    new = [u for u in users if u.id not in known]
+    invited = [pid for pid, w in who.items() if w.user_id is None]
+    for pid in invited:
+        hits = new if len(invited) == len(new) == 1 else [
+            u for u in new if _norm(u.first_name) == _norm(who[pid].first_name or "")]
+        if len(hits) == 1:
+            who[pid] = Who(user_id=hits[0].id)
+
+
+# ---------------------------------------------------------------------------- payments (even → Splitwise)
+async def _push_payments(db: AsyncSession, settings: Settings, client: SplitwiseClient | None, user: CurrentUser,
+                         bill_id: UUID, *, resend: bool = False) -> None:
+    """Make Splitwise's payments for this bill match its "Paid" marks. ``resend`` also refreshes the
+    ones already there (the bill may have changed group, payer or people). Uses the sender's connection."""
+    sw = _client(client)
+    bill = await bills_svc.load_bill(db, user, bill_id, for_update=True)  # locked: two taps can't pay twice
+    unsent = set(bills_svc.splitwise_unsent(bill))
+    todo = [p for p in bill.participants
+            if p.person_id in unsent or (resend and p.splitwise_payment_id is not None)]
+    if bill.splitwise_expense_id is None or not todo:
+        return
+    conn = await db.get(SplitwiseConnection, bill.splitwise_sent_by or bill.owner_id)
+    token = _open(settings, conn.token_enc) if conn else None
+    if conn is None or token is None or conn.needs_reconnect_at is not None:
+        raise Conflict("splitwise_reconnect", "Splitwise needs connecting again before payments can go there.")
+    ids = dict((await db.execute(select(SplitwisePerson.person_id, SplitwisePerson.sw_user_id).where(
+        SplitwisePerson.person_id.in_([p.person_id for p in bill.participants])))).all())
+    ids |= {p.person_id: conn.sw_user_id for p in bill.participants if p.person.is_self}
+    to_id = ids.get(effective_payer(bill))
+    due = bills_svc.splitwise_due(bill)
+    unmatched: list[str] = []
+    failure: SplitwiseError | None = None
+    for part in todo:
+        cents, from_id = due[part.person_id], ids.get(part.person_id)
+        if cents and (from_id is None or to_id is None):
+            unmatched.append(part.person.name)
+            continue
+        try:
+            if cents == 0 or from_id == to_id:
+                if part.splitwise_payment_id is not None:
+                    await _drop(sw, token, part.splitwise_payment_id)
+                part.splitwise_payment_id = None
+            else:
+                form = payment_form(cents=cents, exponent=exponent(bill.currency), currency=bill.currency,
+                                    group_id=bill.splitwise_group_id or 0, from_id=from_id, to_id=to_id,
+                                    when=part.settled_at, bill=bill.title or bill.merchant or "a bill")
+                part.splitwise_payment_id = await _put_payment(sw, token, part.splitwise_payment_id, form)
+            part.splitwise_paid_cents = cents or None
+        except SplitwiseError as exc:
+            failure = exc
+            break
+    await db.commit()  # keep what Splitwise did take, before reporting what it didn't
+    if failure is not None:
+        async def again() -> None:
+            raise failure
+        await _guard(db, conn, again())
+    if unmatched:
+        raise Conflict("splitwise_unmatched", f"Choose who {', '.join(unmatched)} {'is' if len(unmatched) == 1 else 'are'} "
+                       "on Splitwise first: use Update Splitwise.", names=unmatched)
+
+
+async def _put_payment(sw: SplitwiseClient, token: str, payment_id: int | None, form: dict) -> int:
+    if payment_id is not None:
+        try:
+            await sw.update_expense(token, payment_id, form)
+            return payment_id
+        except SplitwiseRejected:  # deleted there: record it again
+            pass
+    made = await sw.create_expense(token, form)
+    if not made.payment:  # saved as an ordinary expense: that would be a new debt, so take it back
+        await _drop(sw, token, made.id)
+        raise SplitwiseRejected("it can't record payments right now")
+    return made.id
+
+
+async def _drop(sw: SplitwiseClient, token: str, expense_id: int) -> None:
+    try:
+        await sw.delete_expense(token, expense_id)
+    except SplitwiseRejected:  # already gone there
+        pass
+
+
+async def after_settlement(db: AsyncSession, settings: Settings, client: SplitwiseClient | None, user: CurrentUser,
+                           out: BillOut) -> BillOut:
+    """After Paid (or its undo) is saved in even: tell Splitwise. A failure never undoes even's side."""
+    if out.splitwise is None or not out.splitwise.payments_pending:
+        return out
+    try:
+        await _push_payments(db, settings, client, user, out.id)
+    except AppError as exc:
+        logger.warning("splitwise payment still to record: %s", exc.code)
+    db.expunge_all()
+    return await bills_svc.get_bill(db, user, out.id)
+
+
+async def send_payments(db: AsyncSession, settings: Settings, client: SplitwiseClient | None, user: CurrentUser,
+                        bill_id: UUID) -> BillOut:
+    await bills_svc.load_bill(db, user, bill_id, owner_only=True)
+    await _push_payments(db, settings, client, user, bill_id)
+    db.expunge_all()
     return await bills_svc.get_bill(db, user, bill_id)
 
 
@@ -453,6 +570,8 @@ async def unlink(db: AsyncSession, settings: Settings, client: SplitwiseClient |
     if remote:
         sw = _client(client)
         conn, token = await _session(db, settings, user)
+        for payment_id in [p.splitwise_payment_id for p in bill.participants if p.splitwise_payment_id is not None]:
+            await _guard(db, conn, _drop(sw, token, payment_id))  # its payments go with it, or they'd be credit
         try:
             await _guard(db, conn, sw.delete_expense(token, bill.splitwise_expense_id))
         except Conflict as exc:
@@ -461,5 +580,7 @@ async def unlink(db: AsyncSession, settings: Settings, client: SplitwiseClient |
         bill = await bills_svc.load_bill(db, user, bill_id, for_update=True, owner_only=True)
     bill.splitwise_expense_id = bill.splitwise_group_id = bill.splitwise_version = None
     bill.splitwise_sent_at = bill.splitwise_sent_by = None
+    for p in bill.participants:
+        p.splitwise_payment_id = p.splitwise_paid_cents = None
     await db.commit()
     return await bills_svc.get_bill(db, user, bill_id)

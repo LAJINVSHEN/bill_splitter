@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SplitwisePlan } from '@/lib/types'
-import { candidates, initialChoices, outsideGroup, picks, startGroup } from './logic'
+import { candidates, initialChoices, outsideGroup, picks, splitwiseLine, startGroup } from './logic'
 
 const me = { id: 1, name: 'George P', email: 'g@x.com' }
 const maya = { id: 2, name: 'Maya Tan', email: null }
@@ -41,6 +41,15 @@ describe('Splitwise sheet', () => {
     const c = { m: { kind: 'user' as const, id: 2 }, b: { kind: 'user' as const, id: 3 }, z: { kind: 'skip' as const } }
     expect(outsideGroup(plan(), c, 50)).toEqual(['Ben'])
     expect(outsideGroup(plan(), c, 0)).toEqual([])
+  })
+
+  it('says when Splitwise is behind, to the owner only', () => {
+    const sw = { expense_id: 1, group_id: null, sent_at: '', stale: false, payments_pending: 0 }
+    expect(splitwiseLine(sw, true)).toMatch(/Mark people paid here/)
+    expect(splitwiseLine({ ...sw, payments_pending: 1 }, true)).toMatch(/One payment here/)
+    expect(splitwiseLine({ ...sw, payments_pending: 2 }, true)).toMatch(/2 payments here/)
+    expect(splitwiseLine({ ...sw, payments_pending: 2, stale: true }, true)).toBe('Changed since you sent it')
+    expect(splitwiseLine({ ...sw, payments_pending: 2 }, false)).toMatch(/Settle up there/)
   })
 
   it('only starts in a group that still exists', () => {
