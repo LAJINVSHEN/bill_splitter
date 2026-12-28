@@ -348,6 +348,8 @@ export interface SplitwiseState {
   sent_at: string
   /** edited since it was sent */
   stale: boolean
+  /** "Paid" marks here that Splitwise hasn't been told about yet */
+  payments_pending: number
 }
 
 export interface LiveOut {

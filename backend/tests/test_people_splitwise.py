@@ -197,8 +197,6 @@ async def test_send_a_bill_then_splitwise_owns_its_balance(ctx: Ctx) -> None:
 
     after = (await ctx.client.get("/api/me/summary", headers=alice.headers)).json()
     assert after["home"]["owed_to_me_cents"] == 0  # Splitwise owns it now
-    paid = await ctx.client.post(f"/api/bills/{bill['id']}/participants/{maya}/settlement", headers=alice.headers)
-    assert paid.status_code == 409 and paid.json()["code"] == "in_splitwise"
     listed = (await ctx.client.get("/api/bills", headers=alice.headers)).json()["items"][0]
     assert listed["in_splitwise"] is True and listed["unsettled_count"] == 0
 

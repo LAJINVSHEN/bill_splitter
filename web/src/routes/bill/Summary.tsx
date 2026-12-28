@@ -51,8 +51,8 @@ function Summary({ bill }: { bill: BillOut }) {
   const owner = bill.role !== 'member'
   const ownerFirst = (bill.owner_name ?? '').split(' ')[0] || 'The owner'
   // the owner records payments; on someone else's bill, so does whoever the money goes to
-  // Splitwise owns a sent bill's balance: no Paid here until it's tracked in even again
-  const canSettle = (owner || paidByMe(bill)) && !inSplitwise
+  // on a bill in Splitwise, Paid here is recorded there too (one way: even → Splitwise)
+  const canSettle = owner || paidByMe(bill)
   const title = billTitle(bill)
   const [sheet, setSheet] = useState<string | null>(null)
   const [convertOpen, setConvertOpen] = useState(false)
@@ -75,6 +75,9 @@ function Summary({ bill }: { bill: BillOut }) {
     (confirmClaim.isPending && confirmClaim.variables?.claimId === claimOf(id)?.id) ||
     (rejectClaim.isPending && rejectClaim.variables === claimOf(id)?.id)
   const fail = (err: Error) => toast(err.message, 'danger')
+  const splitwiseBehind = (out: BillOut) => {
+    if (out.splitwise?.payments_pending) toast('Saved here. Splitwise didn’t get it yet')
+  }
   const itemsSum = bill.items.reduce((a, i) => a + i.total_price_cents, 0)
   const payer = split.people.find((p) => p.is_payer)
   const meta = [
@@ -264,15 +267,15 @@ function Summary({ bill }: { bill: BillOut }) {
               busy={pending(p.person_id)}
               claim={claimOf(p.person_id)}
               canSettle={canSettle}
-              locked={inSplitwise}
+              locked={inSplitwise && !canSettle}
               ownerName={ownerFirst}
               onClaim={(paid) => claimMine.mutate(paid, { onError: fail })}
               claiming={claimMine.isPending}
               onConfirm={(c) => confirmClaim.mutate({ claimId: c.id }, { onError: fail })}
               onReject={(c) => rejectClaim.mutate(c.id, { onError: fail })}
               onOpen={() => setSheet(p.person_id)}
-              onSettle={() => settle.mutate({ personId: p.person_id }, { onError: (err) => toast(err.message, 'danger') })}
-              onUndo={() => unsettle.mutate(p.person_id, { onError: (err) => toast(err.message, 'danger') })}
+              onSettle={() => settle.mutate({ personId: p.person_id }, { onSuccess: splitwiseBehind, onError: fail })}
+              onUndo={() => unsettle.mutate(p.person_id, { onSuccess: splitwiseBehind, onError: fail })}
             />
           ))}
         </ul>
@@ -391,7 +394,7 @@ function PersonRow({
   busy: boolean
   claim?: ClaimOut
   canSettle: boolean
-  /** in Splitwise: amounts only, no Paid / I've paid */
+  /** in Splitwise and not yours to record: you settle up there, so no "I've paid" */
   locked: boolean
   ownerName: string
   onClaim: (paid: boolean) => void
@@ -442,7 +445,7 @@ function PersonRow({
       </span>
       <span className="flex items-center justify-end gap-4 text-[14px]">
         {locked ? (
-          p.is_payer && p.is_self ? <span className="font-semibold text-ink-2">your share</span> : null
+          p.is_payer && p.is_self ? <span className="font-semibold text-ink-2">your share</span> : p.settled_at && even ? <EvenBadge /> : null
         ) : !canSettle ? (
           // On someone else's bill you say you've paid (they confirm); others' rows are read-only.
           even ? (

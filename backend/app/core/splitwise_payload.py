@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 MAX_DETAILS = 1800  # keep the notes readable (Splitwise's own limit isn't published)
@@ -86,6 +86,28 @@ def details(people: Sequence[PersonLines], exponent: int, *, note: str | None = 
         lines.append(note)
     text = "\n".join(lines)
     return text if len(text) <= MAX_DETAILS else text[: MAX_DETAILS - 1].rstrip() + "…"
+
+
+def payment_cents(settled_cents: int, effective_total_cents: int, total_cents: int) -> int:
+    """What someone paid, in the bill's own currency (settlements are kept in the converted one)."""
+    if settled_cents <= 0 or effective_total_cents <= 0:
+        return 0
+    return (settled_cents * total_cents * 2 + effective_total_cents) // (2 * effective_total_cents)
+
+
+def payment_form(*, cents: int, exponent: int, currency: str, group_id: int, from_id: int, to_id: int,
+                 when: datetime | None, bill: str) -> dict[str, Any]:
+    """A settle-up, as Splitwise stores its own: the debtor paid all of it and the creditor "owes" it."""
+    cost, zero = amount(cents, exponent), amount(0, exponent)
+    form: dict[str, Any] = {
+        "cost": cost, "description": "Payment", "payment": True, "currency_code": currency, "group_id": group_id,
+        "details": f"For {bill}"[:200],
+        "users__0__user_id": from_id, "users__0__paid_share": cost, "users__0__owed_share": zero,
+        "users__1__user_id": to_id, "users__1__paid_share": zero, "users__1__owed_share": cost,
+    }
+    if when is not None:
+        form["date"] = when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return form
 
 
 def expense_form(*, cost_cents: int, exponent: int, currency: str, description: str, when: date | None,

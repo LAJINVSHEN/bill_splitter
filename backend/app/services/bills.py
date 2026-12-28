@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.currencies import exponent
 from app.core.money import round_half_up
 from app.core.receipt_validation import ReceiptCharge, ReceiptItem, infer_charge_kind, validate_receipt
+from app.core.splitwise_payload import payment_cents
 from app.errors import BadRequest, Conflict, NotFound
 from app.middleware.auth import CurrentUser
 from app.models import Bill, BillCharge, BillEdit, BillItem, BillParticipant, ItemShare, Profile, ShareLink
@@ -88,7 +89,8 @@ async def bill_out(db: AsyncSession, bill: Bill, viewer_id: UUID) -> BillOut:
         updated_by_name=names.get(bill.updated_by) if bill.updated_by and bill.updated_by != viewer_id else None,
         splitwise=SplitwiseState(expense_id=bill.splitwise_expense_id, group_id=bill.splitwise_group_id or None,
                                  sent_at=bill.splitwise_sent_at or bill.updated_at,
-                                 stale=bill.version > (bill.splitwise_version or 0))
+                                 stale=bill.version > (bill.splitwise_version or 0),
+                                 payments_pending=len(splitwise_unsent(bill)))
         if bill.splitwise_expense_id is not None else None,
         items=[ItemOut(id=i.id, position=i.position, name=i.name, details=i.details, quantity=i.quantity,
                        unit_price_cents=i.unit_price_cents, total_price_cents=i.total_price_cents,
@@ -486,6 +488,8 @@ async def _set_participants(db: AsyncSession, user: CurrentUser, bill: Bill, per
     if joining - await friends_svc.friend_ids(db, user.id):
         raise BadRequest("not_friends", "You can only add accounts you're friends with.")
     removed = [pid for pid in current if pid not in set(person_ids)]
+    if any(current[pid].splitwise_payment_id is not None for pid in removed):
+        raise Conflict("paid_in_splitwise", "Their payment is in Splitwise. Undo Paid first, then remove them.")
     if removed:
         await db.execute(delete(BillParticipant).where(BillParticipant.bill_id == bill.id,
                                                        BillParticipant.person_id.in_(removed))
@@ -596,16 +600,42 @@ def can_settle(bill: Bill, user: CurrentUser) -> bool:
 
 
 def not_in_splitwise(bill: Bill) -> None:
-    """A bill sent to Splitwise is settled there: even doesn't keep a second ledger for it."""
+    """No "I've paid" on a bill in Splitwise: you settle up there, or the person paid marks it here."""
     if bill.splitwise_expense_id is not None:
-        raise Conflict("in_splitwise", "This bill is in Splitwise. Settle up there, or track it in even again.")
+        raise Conflict("in_splitwise", "This bill is in Splitwise. Settle up there, or ask who paid to mark it.")
+
+
+def splitwise_due(bill: Bill) -> dict[UUID, int]:
+    """What each participant has paid back, in the bill's currency: the payments Splitwise should hold."""
+    parts = {p.person_id: p for p in bill.participants}
+    due = dict.fromkeys(parts, 0)
+    for sp in split_out(bill).people:
+        part = parts[sp.person_id]
+        if part.settled_at is not None and not sp.is_payer:
+            due[sp.person_id] = payment_cents(part.settled_amount_cents or 0, sp.effective_total_cents, sp.total_cents)
+    return due
+
+
+def splitwise_unsent(bill: Bill) -> list[UUID]:
+    """Who Splitwise has a different paid amount for than even (one way: even → Splitwise)."""
+    if bill.splitwise_expense_id is None:
+        return []
+    due = splitwise_due(bill)
+    return [p.person_id for p in bill.participants if due[p.person_id] != (p.splitwise_paid_cents or 0)]
+
+
+async def _record_settlement(db: AsyncSession, bill: Bill, user: CurrentUser) -> None:
+    """Paying isn't an edit: a bill that matched its Splitwise copy still does."""
+    in_step = bill.splitwise_expense_id is not None and bill.version <= (bill.splitwise_version or 0)
+    await collab.record(db, bill, user, "settlement")
+    if in_step:
+        bill.splitwise_version = bill.version
 
 
 async def _settler(db: AsyncSession, user: CurrentUser, bill_id: UUID) -> Bill:
     bill = await load_bill(db, user, bill_id, for_update=True)
     if not can_settle(bill, user):
         raise collab.OwnerOnly(await collab.owner_name(db, bill))
-    not_in_splitwise(bill)
     return bill
 
 
@@ -624,7 +654,7 @@ async def settle(db: AsyncSession, user: CurrentUser, bill_id: UUID, person_id: 
         part.settled_at = _now()
         part.settled_amount_cents = amount_cents
         await claims_svc.supersede(db, bill.id, person_id)
-        await collab.record(db, bill, user, "settlement")
+        await _record_settlement(db, bill, user)
         await db.commit()
     return await _reload_out(db, user, bill_id)
 
@@ -638,7 +668,7 @@ async def unsettle(db: AsyncSession, user: CurrentUser, bill_id: UUID, person_id
         part.settled_at = None
         part.settled_amount_cents = None
         await claims_svc.revert(db, bill.id, person_id)
-        await collab.record(db, bill, user, "settlement")
+        await _record_settlement(db, bill, user)
         await db.commit()
     return await _reload_out(db, user, bill_id)
 

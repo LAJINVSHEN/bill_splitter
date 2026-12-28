@@ -1,4 +1,4 @@
-import type { SplitwisePick, SplitwisePlan, SwUser, UUID } from '@/lib/types'
+import type { SplitwisePick, SplitwisePlan, SplitwiseState, SwUser, UUID } from '@/lib/types'
 
 /** Who one of the bill's people is on Splitwise, as chosen in the sheet. */
 export type Choice =
@@ -69,4 +69,13 @@ export const startGroup = (plan: SplitwisePlan): number =>
 
 export function splitwiseUrl(groupId: number | null | undefined): string {
   return groupId ? `https://secure.splitwise.com/#/groups/${groupId}` : 'https://secure.splitwise.com/#/all'
+}
+
+/** The bill's one line under "In Splitwise". Payments only go from even to Splitwise. */
+export function splitwiseLine(sw: SplitwiseState, owner: boolean): string {
+  if (!owner) return 'Settle up there. even keeps the receipt and who had what.'
+  if (sw.stale) return 'Changed since you sent it'
+  if (sw.payments_pending > 0)
+    return sw.payments_pending === 1 ? 'One payment here isn’t in Splitwise yet' : `${sw.payments_pending} payments here aren’t in Splitwise yet`
+  return 'Mark people paid here and Splitwise gets it too. If they pay in Splitwise, leave it unmarked here.'
 }

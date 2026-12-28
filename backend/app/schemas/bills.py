@@ -321,6 +321,7 @@ class SplitwiseState(OutputModel):
     group_id: int | None  # None = between friends (no group)
     sent_at: datetime
     stale: bool  # edited since it was sent: "Update Splitwise"
+    payments_pending: int = 0  # "Paid" marks here that Splitwise hasn't been told about yet
 
 
 class BillSummaryOut(OutputModel):

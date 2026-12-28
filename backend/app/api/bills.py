@@ -27,6 +27,7 @@ from app.schemas.common import Page
 from app.schemas.social import LiveOut
 from app.services import bills as svc
 from app.services import claims as claims_svc
+from app.services import splitwise as splitwise_svc
 from app.services.container import ServicesDep
 
 router = APIRouter(prefix="/bills", tags=["bills"])
@@ -124,15 +125,18 @@ async def get_split(bill_id: UUID, user: CurrentUserDep, db: DB) -> SplitOut:
 
 
 @router.post("/{bill_id}/participants/{person_id}/settlement", response_model=BillOut)
-async def settle(bill_id: UUID, person_id: UUID, user: CurrentUserDep, db: DB,
+async def settle(bill_id: UUID, person_id: UUID, user: CurrentUserDep, db: DB, services: ServicesDep,
                  data: SettlementIn | None = None) -> BillOut:
-    """Mark a participant as having paid the payer back (idempotent)."""
-    return await svc.settle(db, user, bill_id, person_id, data.amount_cents if data else None)
+    """Mark a participant as having paid the payer back (idempotent). Recorded in Splitwise too when
+    the bill is there; if Splitwise can't take it now, ``splitwise.payments_pending`` says so."""
+    out = await svc.settle(db, user, bill_id, person_id, data.amount_cents if data else None)
+    return await splitwise_svc.after_settlement(db, services.settings, services.splitwise, user, out)
 
 
 @router.delete("/{bill_id}/participants/{person_id}/settlement", response_model=BillOut)
-async def unsettle(bill_id: UUID, person_id: UUID, user: CurrentUserDep, db: DB) -> BillOut:
-    return await svc.unsettle(db, user, bill_id, person_id)
+async def unsettle(bill_id: UUID, person_id: UUID, user: CurrentUserDep, db: DB, services: ServicesDep) -> BillOut:
+    out = await svc.unsettle(db, user, bill_id, person_id)
+    return await splitwise_svc.after_settlement(db, services.settings, services.splitwise, user, out)
 
 
 @router.post("/{bill_id}/claims/mine", response_model=BillOut)

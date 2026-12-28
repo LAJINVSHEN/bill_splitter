@@ -152,14 +152,14 @@ function Ready({ bill, plan, onDone, onReconnect }: { bill: BillOut; plan: Split
         </label>
       )}
       {settled.length > 0 && (
-        <Notice tone="warn">
-          {settled.join(', ')} already paid in even. Splitwise will still show {settled.length === 1 ? 'that share' : 'those shares'} as owed, so record it there too.
+        <Notice tone="info">
+          {settled.join(', ')} already paid in even, so {settled.length === 1 ? 'that payment is' : 'those payments are'} recorded in Splitwise too.
         </Notice>
       )}
 
       <p className="text-[15px]">
         {payer ? <>{payer.is_self ? 'You' : payer.name} paid <Money minor={plan.cost_cents} currency={plan.currency} code /></> : null}
-        {' · '}every share exactly as even split it, items listed in the notes. From then on, settle up in Splitwise.
+        {' · '}every share exactly as even split it, items listed in the notes. Mark someone paid here later and Splitwise gets it too.
       </p>
 
       {err && (

@@ -138,6 +138,9 @@ class BillParticipant(Base):
     position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     settled_amount_cents: Mapped[int | None] = mapped_column(BigInteger)
+    # On a bill in Splitwise: the payment recorded there for this "Paid", and how much (bill currency).
+    splitwise_payment_id: Mapped[int | None] = mapped_column(BigInteger)
+    splitwise_paid_cents: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = created_at_col()
 
     person: Mapped[Person] = relationship(lazy="raise")
